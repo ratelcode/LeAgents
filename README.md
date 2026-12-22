@@ -6,16 +6,16 @@ Agentic orchestration for the [LeRobot](https://github.com/huggingface/lerobot) 
 
 Architecture, research grounding (verified 2023–2026 papers), and roadmap: **[DESIGN.md](DESIGN.md)**.
 
-## Status — v0.0.5
+## Status — v0.0.6
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** | Sim-only loop on LIBERO: seed dataset → SmolVLA fine-tune → `lerobot-eval` gate → promote/iterate/escalate/rollback | ✅ done — a successful autonomous run climbed **63% → 69% → 72%** on LIBERO spatial (see below); PushT/LIBERO smoke configs included |
-| **M1** | DexFlyWheel-style self-improvement, RoboGene-style task curation, policy escalation, OKF knowledge layer (Karpathy-wiki-style, DESIGN.md §3.6) + provider-agnostic LLM proposer | 🚧 knowledge layer + LLM adapter landed; success-filtered rollout harvest → accumulating mix validated end-to-end in a real run |
+| **M1** | DexFlyWheel-style self-improvement, RoboGene-style task curation, policy escalation, OKF knowledge layer (Karpathy-wiki-style, DESIGN.md §3.6) + provider-agnostic LLM proposer | 🚧 harvest/mix co-training and residual-RL (inner gate) wired into the improve stage; residual stays off unless `improve.residual_rl.enabled` |
 | **M2** | Flow dashboard (Rerun episode replay, WandB curves, OTel agent traces) | 🚧 flow view v1 landed: runs → cycles → decisions live, eval chart, event log, knowledge browser (`leagents dash`) |
 | M3 | Real robot: teleop collection, HIL-SERL adapter (requires lerobot ≥ 0.6.0, see CVE note in DESIGN.md §6) | planned |
 
-What works today: the full loop state machine with budgets, the constitution gate, SQLite job store, JSONL event log, subprocess wrappers for `lerobot-train` / `lerobot-eval`, the OKF knowledge layer (`knowledge/` pages with provenance, updated every cycle, linted), the DexFlyWheel data path (success-filtered rollout harvesting → accumulated mix → adaptation training), and a provider-agnostic LLM adapter (`llm: gemini:*|anthropic:*|openai:*[@base_url]`, or none at all — every flow has a deterministic fallback). All covered by tests that run without a GPU or lerobot installed.
+What works today: the full loop state machine with budgets, the constitution gate, SQLite job store, JSONL event log, subprocess wrappers for `lerobot-train` / `lerobot-eval`, the OKF knowledge layer (`knowledge/` pages with provenance, updated every cycle, linted at run end), the DexFlyWheel data path (success-filtered harvest → seed-compatible mix → co-training on the next cycle), optional residual RL before harvest, resume/approve CLI, and a provider-agnostic LLM adapter (`llm: gemini:*|anthropic:*|openai:*[@base_url]`, or none at all — every flow has a deterministic fallback). All covered by tests that run without a GPU or lerobot installed.
 
 ## A successful autonomous run — the data-growth flywheel (2026-07-05)
 
@@ -53,8 +53,8 @@ This run validated the *loop* — budgets held, weights carried over, and the de
 pip install -e ".[dev]"
 pytest
 
-# instant demo — installs a bundled real 3-cycle run (events, decisions,
-# eval videos, knowledge pages) so the dashboard is never empty. No GPU.
+# instant demo — installs the bundled 2026-07-04 0% failure run (events,
+# decisions, eval videos, knowledge pages) so the dashboard is never empty. No GPU.
 leagents demo
 
 # dry run — no GPU, no lerobot; synthetic eval scores exercise the decision logic
@@ -66,6 +66,8 @@ leagents run -c configs/m0_libero.yaml
 
 # inspect runs, cycles, decisions, blessed checkpoints
 leagents status
+leagents resume -c configs/m0_libero.yaml --run-id <id>
+leagents approve --run-id <id>   # only when approval.promote is true
 
 # flow dashboard — runs, cycle pipeline, decisions, eval chart, events, knowledge
 pip install -e ".[dash]"
@@ -107,9 +109,12 @@ Control flow is deterministic Python persisted to SQLite — LLM agents (task pr
 ```
 leagents/
 ├── orchestrator/   # loop controller, decision logic, constitution gate, proposer
-├── agents/         # data / train / eval / improve agents (LeRobot CLI wrappers)
+├── agents/         # data / train / eval / improve / knowledge agents
+├── rl/             # residual SAC (Phase 2), CVE-safe single process
+├── llm/            # provider-agnostic LLM adapter
+├── dashboard/      # flow dashboard (FastAPI + static page)
 ├── contracts/      # typed records: DatasetRef, CheckpointRecord, EvalReport
-├── events/         # JSONL event bus (dashboard reads this in M2)
+├── events/         # JSONL event bus
 └── store/          # SQLite job store (runs, cycles, checkpoints)
 configs/            # m0_libero.yaml, constitution.yaml
 tests/              # loop e2e with fake runners — no GPU needed

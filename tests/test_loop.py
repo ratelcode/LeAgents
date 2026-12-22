@@ -123,3 +123,42 @@ def test_events_are_logged_as_jsonl(loop_config, constitution, tmp_path):
 
     kinds = {json.loads(line)["kind"] for line in lines}
     assert {"cycle_started", "job_started", "job_finished", "decision"} <= kinds
+
+
+def test_resume_continues_from_saved_cycle(loop_config, constitution, tmp_path):
+    loop_config.budgets.max_cycles = 1
+    workdir = tmp_path / "wd"
+    controller, store = _controller(
+        loop_config, constitution, tmp_path, eval_scores=[0.50]
+    )
+    first = controller.run("run-resume", workdir)
+    assert first.cycles_run == 1
+    store.finish_run("run-resume", "failed", "simulated crash")
+
+    loop_config.budgets.max_cycles = 3
+    controller2, store2 = _controller(
+        loop_config, constitution, tmp_path, eval_scores=[0.50, 0.60, 0.70]
+    )
+    summary = controller2.run("run-resume", workdir, resume=True)
+    assert summary.cycles_run == 3
+    assert summary.decisions[0] == "promote"
+    store.close()
+    store2.close()
+
+
+def test_approval_gate_stops_before_blessing(loop_config, constitution, tmp_path):
+    loop_config.approval.promote = True
+    loop_config.budgets.max_cycles = 3
+    workdir = tmp_path / "wd"
+    controller, store = _controller(
+        loop_config, constitution, tmp_path, eval_scores=[0.50, 0.60, 0.70]
+    )
+    summary = controller.run("run-approve", workdir)
+    # cycle 0 has no baseline so it still auto-promotes; cycle 1 waits
+    assert summary.decisions == ["promote", "promote"]
+    assert summary.stop_reason == "awaiting_approval"
+    run = store.get_run("run-approve")
+    assert run["pending_checkpoint_id"] is not None
+    blessed = store.blessed_checkpoint("run-approve")
+    assert blessed is not None and blessed["cycle_idx"] == 0
+    store.close()

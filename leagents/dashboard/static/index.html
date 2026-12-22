@@ -113,6 +113,13 @@
   #kn-body { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; color: var(--ink-2); max-height: 300px; overflow-y: auto; }
   .empty { color: var(--muted); font-size: 12.5px; }
   .col { display: flex; flex-direction: column; gap: 16px; }
+  .approve-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .approve-row button {
+    font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer;
+  }
+  .approve-row button.ok { border-color: var(--good); }
+  .approve-row button.no { border-color: var(--critical); }
 </style>
 </head>
 <body>
@@ -125,6 +132,14 @@
   <div class="panel"><h2>Runs</h2><div id="runs"><div class="empty">no runs yet</div></div></div>
   <div class="col">
     <div class="tiles" id="tiles"></div>
+    <div class="panel" id="approval-panel" hidden>
+      <h2>Pending approval</h2>
+      <div class="approve-row">
+        <span id="approval-text" class="empty"></span>
+        <button class="ok" id="approve-btn" type="button">Approve promotion</button>
+        <button class="no" id="reject-btn" type="button">Reject</button>
+      </div>
+    </div>
     <div class="panel"><h2>Cycles</h2><div id="cycles"><div class="empty">select a run</div></div></div>
     <div class="panel"><h2>Eval success rate by cycle</h2>
       <div id="chart-wrap"><div id="tooltip"></div><div id="chart"><div class="empty">no eval data yet</div></div></div>
@@ -150,8 +165,17 @@ let selected = null, eventsCursor = 0, knSelected = null, knPages = [], lastVide
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const pct = (x) => (x * 100).toFixed(1) + "%";
+const TOKEN = new URLSearchParams(location.search).get("token");
 
-async function j(url) { const r = await fetch(url); return r.ok ? r.json() : null; }
+function withToken(url) {
+  if (!TOKEN) return url;
+  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN);
+}
+
+async function j(url, opts) {
+  const r = await fetch(withToken(url), opts);
+  return r.ok ? r.json() : null;
+}
 
 function chip(decision) {
   const d = DECISION[decision] || DECISION.iterate;
@@ -179,6 +203,20 @@ function renderDetail(d) {
     ["blessed policy", d.blessed ? esc(d.blessed.policy_type) : "—"],
     ["status", esc(d.status)],
   ].map(([l, v]) => `<div class="tile"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
+
+  const pending = d.pending_checkpoint_id;
+  $("approval-panel").hidden = !pending;
+  if (pending) {
+    $("approval-text").textContent = `checkpoint ${pending} is waiting for a human promote decision`;
+    $("approve-btn").onclick = async () => {
+      await j(`/api/runs/${encodeURIComponent(d.id)}/approve`, { method: "POST" });
+      refresh();
+    };
+    $("reject-btn").onclick = async () => {
+      await j(`/api/runs/${encodeURIComponent(d.id)}/reject`, { method: "POST" });
+      refresh();
+    };
+  }
 
   $("cycles").innerHTML = d.cycles.length ? d.cycles.map((c) => {
     const ckpt = d.checkpoints.find((k) => k.cycle_idx === c.idx);
@@ -252,7 +290,7 @@ function renderVideos(groups) {
     <div class="vid-label">cycle ${g.cycle}</div>
     <div class="vid-row">${g.videos.map((v) => `
       <figure class="vid">
-        <video src="/api/video?path=${encodeURIComponent(v)}" controls preload="metadata"></video>
+        <video src="${withToken("/api/video?path=" + encodeURIComponent(v))}" controls preload="metadata"></video>
         <figcaption>${esc(v.split("/").pop())}</figcaption>
       </figure>`).join("")}
     </div>`).join("");

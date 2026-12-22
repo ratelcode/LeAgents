@@ -106,6 +106,23 @@ class LLMProposer:
         try:
             start, end = reply.index("{"), reply.rindex("}") + 1
             data = json.loads(reply[start:end])
-            return Proposal.model_validate(data)
+            proposal = Proposal.model_validate(data)
+            return _pin_proposal(proposal, self.fallback, cycle)
         except (ValueError, TypeError):  # no/empty/unparseable reply -> deterministic
             return self.fallback.propose(cycle, last_report)
+
+
+def _pin_proposal(proposal: Proposal, fallback: DeterministicProposer, cycle: int) -> Proposal:
+    """The LLM may advise action/notes; dataset and episode caps stay pinned."""
+    episodes = proposal.num_episodes
+    if episodes is None:
+        episodes = fallback._episodes_for(cycle)
+    elif fallback.max_episodes is not None:
+        episodes = min(max(1, int(episodes)), fallback.max_episodes)
+    action = proposal.action if proposal.action in {"reuse_seed", "recollect_failing"} else "reuse_seed"
+    return Proposal(
+        action=action,
+        dataset=fallback.seed_dataset,
+        num_episodes=episodes,
+        notes=proposal.notes[:500],
+    )

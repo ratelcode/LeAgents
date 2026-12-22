@@ -11,6 +11,7 @@ suite when the dataset is suite-ordered (learned the hard way; see README).
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -92,3 +93,16 @@ class DataAgent:
                 except json.JSONDecodeError:
                     continue
         raise DataError(f"no JSON summary found in {log_path}")
+
+
+def _local_dataset_root(repo_id: str) -> str | None:
+    """Best-effort local cache path so co-training can merge seed ∪ mix."""
+    bases = []
+    if os.environ.get("HF_LEROBOT_HOME"):
+        bases.append(Path(os.environ["HF_LEROBOT_HOME"]))
+    bases.append(Path.home() / ".cache" / "huggingface" / "lerobot")
+    for base in bases:
+        candidate = base / repo_id
+        if candidate.exists():
+            return str(candidate)
+    return None

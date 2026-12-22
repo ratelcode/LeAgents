@@ -93,3 +93,35 @@ def test_knowledge_pages_listed(client):
     pages = client.get("/api/knowledge").json()
     assert [p["path"] for p in pages] == ["policies/smolvla.md"]
     assert "smolvla" in pages[0]["content"]
+
+
+def test_token_protects_api(tmp_path):
+    workdir = tmp_path / "runs"
+    store = JobStore(workdir / "leagents.db")
+    store.create_run("run1", "{}")
+    store.close()
+    client = TestClient(create_app(workdir, tmp_path / "knowledge", token="secret"))
+    assert client.get("/").status_code == 200
+    assert client.get("/api/runs").status_code == 401
+    assert client.get("/api/runs", params={"token": "secret"}).status_code == 200
+    assert client.get("/api/runs", headers={"Authorization": "Bearer secret"}).status_code == 200
+
+
+def test_approve_blesses_pending_checkpoint(tmp_path):
+    workdir = tmp_path / "runs"
+    store = JobStore(workdir / "leagents.db")
+    store.create_run("run1", "{}")
+    ckpt = store.add_checkpoint("run1", 1, "smolvla", "/ckpt/b")
+    store.set_pending_checkpoint("run1", ckpt)
+    store.finish_run("run1", "awaiting_approval", "human approval")
+    store.close()
+
+    client = TestClient(create_app(workdir, tmp_path / "knowledge"))
+    detail = client.get("/api/runs/run1").json()
+    assert detail["pending_checkpoint_id"] == ckpt
+    approved = client.post("/api/runs/run1/approve")
+    assert approved.status_code == 200
+    detail = client.get("/api/runs/run1").json()
+    assert detail["pending_checkpoint_id"] is None
+    assert detail["blessed"]["path"] == "/ckpt/b"
+    assert "Approve promotion" in client.get("/").text

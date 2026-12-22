@@ -46,14 +46,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rename-map", default=None, help='JSON, e.g. {"observation.images.image": ...}')
     parser.add_argument("--keep-failures", action="store_true",
                         help="also keep failed episodes (default: success-only)")
-    # TODO(P2.3, design §4.1): --residual-path <dir with residual.pt from
-    # leagents.scripts.train_residual> — wrap the loaded base with the trained
-    # residual (ComposedPolicy at alpha/n_action_steps saved alongside, via
-    # leagents.rl.sac_wrappers.make_residual_forward(deterministic=True)) so
-    # the harvest rolls out the COMPOSED policy on the held-out init states.
-    # Needs a select_action-compatible adapter around ComposedPolicy because
-    # this script drives lerobot's rollout(); deferred until the P2.1 go/no-go
-    # proves the residual is worth harvesting.
+    parser.add_argument("--residual-path", default=None,
+                        help="dir with residual.pt from train_residual; harvest the composed policy")
+    parser.add_argument("--task-id", type=int, default=None,
+                        help="collect only this LIBERO task id (residual harvest)")
     return parser
 
 
@@ -133,6 +129,10 @@ def main(argv: list[str] | None = None) -> int:
     policy_cfg.device = args.device
     policy = make_policy(policy_cfg, env_cfg=env_cfg, rename_map=rename_map)
     policy.eval()
+    if args.residual_path:
+        from leagents.rl.harvest import wrap_with_residual
+
+        policy = wrap_with_residual(policy, args.residual_path, device=args.device)
 
     preprocessor_overrides = {
         "device_processor": {"device": args.device},
@@ -191,6 +191,11 @@ def main(argv: list[str] | None = None) -> int:
 
     dataset: LeRobotDataset | None = None
     kept = attempts = 0
+
+    if args.task_id is not None:
+        envs = [item for item in envs if item[1] == args.task_id]
+        if not envs:
+            parser.error(f"--task-id {args.task_id} is not in the loaded env suite")
 
     while kept < args.episodes and attempts < max_attempts:
         suite, task_id, env = envs[attempts % len(envs)]

@@ -27,6 +27,9 @@ services:
       - ./runs:/app/runs
       - ./knowledge:/app/knowledge
     command: leagents dash --host 0.0.0.0
+    env_file:
+      - path: .env
+        required: false
 
 volumes:
   hf-cache:

@@ -62,6 +62,38 @@ def test_train_command_explicit_episode_indices_win(constitution, bus, tmp_path)
     assert "--dataset.episodes=[0, 1, 2]" not in cmd
 
 
+def test_train_missing_checkpoint_raises(constitution, bus, tmp_path):
+    from leagents.agents.base import RunResult
+    from leagents.agents.train_agent import TrainError
+
+    def runner(cmd, log_path):
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("no checkpoint\n")
+        return RunResult(list(cmd), 0, 1.0, log_path)
+
+    agent = TrainAgent(TrainConfig(steps=100), constitution, bus, runner)
+    with pytest.raises(TrainError, match="checkpoint missing"):
+        agent.run(
+            run_id="r", cycle=0,
+            rung=PolicyRung(name="smolvla", init="lerobot/smolvla_base"),
+            dataset=DatasetRef(repo_id="org/data"), workdir=tmp_path,
+        )
+
+
+def test_subprocess_timeout_returns_124(tmp_path, monkeypatch):
+    import sys
+
+    from leagents.agents.base import subprocess_runner
+
+    monkeypatch.setenv("LEAGENTS_JOB_TIMEOUT_S", "0.2")
+    result = subprocess_runner(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        tmp_path / "hang.log",
+    )
+    assert result.exit_code == 124
+    assert "TIMEOUT" in (tmp_path / "hang.log").read_text()
+
+
 def test_train_run_returns_checkpoint(constitution, bus, tmp_path):
     agent = TrainAgent(TrainConfig(steps=100), constitution, bus, make_train_runner())
     record = agent.run(
@@ -91,8 +123,32 @@ def test_eval_parses_success_rate(constitution, bus, tmp_path):
         workdir=tmp_path,
     )
     assert report.success_rate == pytest.approx(0.65)
-    assert report.per_task == {"suite_a": pytest.approx(0.65)}
+    assert report.per_task == {"0": pytest.approx(0.65)}
     assert report.task_suite == "libero_spatial"
+
+
+def test_eval_falls_back_to_per_group(constitution, bus, tmp_path):
+    def runner(cmd, log_path):
+        from pathlib import Path
+
+        from leagents.agents.base import RunResult
+
+        output_dir = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--output_dir=")))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "eval_info.json").write_text(
+            '{"overall": {"pc_success": 40.0}, "per_group": {"suite_a": {"pc_success": 40.0}}}'
+        )
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("fake eval\n")
+        return RunResult(list(cmd), 0, 1.0, log_path)
+
+    agent = EvalAgent(EvalConfig(n_episodes=5), constitution, bus, runner)
+    report = agent.run(
+        run_id="r", cycle=0,
+        checkpoint=CheckpointRecord(policy_type="smolvla", path="/ckpt", cycle=0),
+        workdir=tmp_path,
+    )
+    assert report.per_task == {"suite_a": pytest.approx(0.40)}
 
 
 def test_eval_denied_env(constitution, bus, tmp_path):
