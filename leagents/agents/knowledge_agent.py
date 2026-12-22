@@ -133,7 +133,7 @@ class KnowledgeAgent:
         return path
 
     # -- lint --------------------------------------------------------------
-    def lint(self) -> list[dict[str, str]]:
+    def lint(self, run_id: str = "knowledge-lint") -> list[dict[str, str]]:
         """Health check over all pages; findings feed the next experiments."""
         findings: list[dict[str, str]] = []
         for path in sorted(self.root.rglob("*.md")):
@@ -151,6 +151,6 @@ class KnowledgeAgent:
                                  "problem": f"bad status {meta.get('status')!r}"})
             if not meta.get("provenance"):
                 findings.append({"page": str(path), "problem": "missing provenance"})
-        self.bus.emit(Event("knowledge-lint", "knowledge", "lint_report",
+        self.bus.emit(Event(run_id, "knowledge", "lint_report",
                             payload={"findings": findings}))
         return findings

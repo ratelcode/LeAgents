@@ -48,6 +48,19 @@ def test_noisy_history_does_not_plateau():
     assert decide(0.505, 0.50, [0.53], T) is Decision.ITERATE
 
 
+def test_insignificant_delta_iterates_when_required():
+    t = ThresholdConfig(promote_delta=0.05, require_significant_delta=True)
+    # +6% at n=10 does not clear a two-proportion z-test at 95%
+    assert decide(0.56, 0.50, [], t, n_episodes=10) is Decision.ITERATE
+    assert decide(0.80, 0.50, [], t, n_episodes=100) is Decision.PROMOTE
+
+
+def test_min_eval_episodes_blocks_promote():
+    t = ThresholdConfig(promote_delta=0.05, min_eval_episodes=20)
+    assert decide(0.60, 0.50, [], t, n_episodes=10) is Decision.ITERATE
+    assert decide(0.60, 0.50, [], t, n_episodes=20) is Decision.PROMOTE
+
+
 def test_proposer_episode_growth():
     from leagents.orchestrator import DeterministicProposer
 

@@ -1,7 +1,7 @@
-"""Bundled sample run (issue #5) — a real 3-cycle M0 run on LIBERO spatial
-(promote → iterate → iterate, the run documented in README's "First
-full-scale autonomous run"), trimmed to ~0.5 MB: events, decisions, eval
-reports, six rollout videos, and the knowledge pages it produced.
+"""Bundled sample run (issue #5) — the 2026-07-04 3-cycle M0 failure run
+documented in the README (flat 0% from the suite-prefix bug: promote →
+iterate → iterate), trimmed to ~0.5 MB: events, decisions, eval reports,
+six rollout videos, and the knowledge pages it produced.
 
 ``leagents demo`` installs it into a workdir so ``leagents dash`` shows a
 full flow view seconds after install — GPU or not.
@@ -32,6 +32,7 @@ def install_demo(workdir: Path, knowledge_root: Path) -> tuple[str, bool]:
     workdir.mkdir(parents=True, exist_ok=True)
     store = JobStore(workdir / "leagents.db")
     if any(r["id"] == run_id for r in store.list_runs()):
+        store.close()
         return run_id, False
 
     run_dir = workdir / run_id
@@ -55,6 +56,7 @@ def install_demo(workdir: Path, knowledge_root: Path) -> tuple[str, bool]:
             store.bless(run_id, ckpt_id)
     store.finish_run(run_id, manifest["run"]["status"],
                      manifest["run"]["stop_reason"])
+    store.close()
 
     for page in (data / "knowledge").rglob("*.md"):
         dest = knowledge_root / page.relative_to(data / "knowledge")

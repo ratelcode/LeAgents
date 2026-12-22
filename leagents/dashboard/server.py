@@ -30,19 +30,36 @@ def _gpu_seconds(events_path: Path) -> float:
     return total
 
 
-def create_app(workdir: Path, knowledge_root: Path):
-    from fastapi import FastAPI, HTTPException
-    from fastapi.responses import HTMLResponse
+def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
+    from contextlib import contextmanager
+
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import HTMLResponse, JSONResponse
 
     workdir = Path(workdir)
     knowledge_root = Path(knowledge_root)
     db_path = workdir / "leagents.db"
     app = FastAPI(title="LeAgents dashboard")
 
-    def store() -> JobStore:
+    @app.middleware("http")
+    async def _auth(request: Request, call_next):
+        if token and request.url.path != "/":
+            header = request.headers.get("authorization", "")
+            query = request.query_params.get("token")
+            bearer = header[7:] if header.lower().startswith("bearer ") else ""
+            if token not in {bearer, query}:
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        return await call_next(request)
+
+    @contextmanager
+    def store():
         # one short-lived connection per request: sqlite connections are not
         # shareable across FastAPI's worker threads
-        return JobStore(db_path)
+        s = JobStore(db_path)
+        try:
+            yield s
+        finally:
+            s.close()
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -52,55 +69,55 @@ def create_app(workdir: Path, knowledge_root: Path):
     def runs() -> list[dict[str, Any]]:
         if not db_path.exists():
             return []
-        s = store()
-        return [
-            {
-                **run,
-                "cycles": s.cycles_for(run["id"]),
-                "blessed": s.blessed_checkpoint(run["id"]),
-            }
-            for run in s.list_runs()
-        ]
+        with store() as s:
+            return [
+                {
+                    **run,
+                    "cycles": s.cycles_for(run["id"]),
+                    "blessed": s.blessed_checkpoint(run["id"]),
+                }
+                for run in s.list_runs()
+            ]
 
     @app.get("/api/runs/{run_id}")
     def run_detail(run_id: str) -> dict[str, Any]:
-        s = store()
-        run = next((r for r in s.list_runs() if r["id"] == run_id), None)
-        if run is None:
-            raise HTTPException(404, f"unknown run {run_id!r}")
-        checkpoints = []
-        for ckpt in s.checkpoints_for(run_id):
-            eval_data = json.loads(ckpt["eval_json"]) if ckpt.get("eval_json") else None
-            checkpoints.append(
-                {
-                    **{k: v for k, v in ckpt.items() if k != "eval_json"},
-                    "success_rate": eval_data.get("success_rate") if eval_data else None,
-                }
-            )
-        return {
-            **run,
-            "config": json.loads(run["config_json"]),
-            "cycles": s.cycles_for(run_id),
-            "checkpoints": checkpoints,
-            "blessed": s.blessed_checkpoint(run_id),
-            "gpu_seconds": _gpu_seconds(workdir / run_id / "events.jsonl"),
-        }
+        with store() as s:
+            run = next((r for r in s.list_runs() if r["id"] == run_id), None)
+            if run is None:
+                raise HTTPException(404, f"unknown run {run_id!r}")
+            checkpoints = []
+            for ckpt in s.checkpoints_for(run_id):
+                eval_data = json.loads(ckpt["eval_json"]) if ckpt.get("eval_json") else None
+                checkpoints.append(
+                    {
+                        **{k: v for k, v in ckpt.items() if k != "eval_json"},
+                        "success_rate": eval_data.get("success_rate") if eval_data else None,
+                    }
+                )
+            return {
+                **run,
+                "config": json.loads(run["config_json"]),
+                "cycles": s.cycles_for(run_id),
+                "checkpoints": checkpoints,
+                "blessed": s.blessed_checkpoint(run_id),
+                "gpu_seconds": _gpu_seconds(workdir / run_id / "events.jsonl"),
+            }
 
     @app.get("/api/runs/{run_id}/videos")
     def run_videos(run_id: str) -> list[dict[str, Any]]:
         """Eval rollout videos per cycle, from eval_info.json's video_paths."""
-        s = store()
-        groups = []
-        for ckpt in s.checkpoints_for(run_id):
-            if not ckpt.get("eval_json"):
-                continue
-            raw = json.loads(ckpt["eval_json"]).get("raw") or {}
-            paths = list((raw.get("overall") or {}).get("video_paths") or [])
-            for task in raw.get("per_task") or []:
-                paths.extend((task.get("metrics") or {}).get("video_paths") or [])
-            unique = list(dict.fromkeys(paths))
-            groups.append({"cycle": ckpt["cycle_idx"], "videos": unique})
-        return groups
+        with store() as s:
+            groups = []
+            for ckpt in s.checkpoints_for(run_id):
+                if not ckpt.get("eval_json"):
+                    continue
+                raw = json.loads(ckpt["eval_json"]).get("raw") or {}
+                paths = list((raw.get("overall") or {}).get("video_paths") or [])
+                for task in raw.get("per_task") or []:
+                    paths.extend((task.get("metrics") or {}).get("video_paths") or [])
+                unique = list(dict.fromkeys(paths))
+                groups.append({"cycle": ckpt["cycle_idx"], "videos": unique})
+            return groups
 
     @app.get("/api/video")
     def video(path: str):
@@ -138,5 +155,29 @@ def create_app(workdir: Path, knowledge_root: Path):
             {"path": str(page.relative_to(knowledge_root)), "content": page.read_text()}
             for page in sorted(knowledge_root.rglob("*.md"))
         ]
+
+    @app.post("/api/runs/{run_id}/approve")
+    def approve(run_id: str) -> dict[str, Any]:
+        with store() as s:
+            run = s.get_run(run_id)
+            if run is None:
+                raise HTTPException(404, f"unknown run {run_id!r}")
+            pending = run.get("pending_checkpoint_id")
+            if not pending:
+                raise HTTPException(409, "no pending promotion")
+            s.bless(run_id, int(pending))
+            s.set_pending_checkpoint(run_id, None)
+            s.finish_run(run_id, "approved", "human approved promotion")
+            return {"run_id": run_id, "blessed": int(pending)}
+
+    @app.post("/api/runs/{run_id}/reject")
+    def reject(run_id: str) -> dict[str, Any]:
+        with store() as s:
+            run = s.get_run(run_id)
+            if run is None:
+                raise HTTPException(404, f"unknown run {run_id!r}")
+            s.set_pending_checkpoint(run_id, None)
+            s.finish_run(run_id, "rejected", "human rejected promotion")
+            return {"run_id": run_id, "rejected": True}
 
     return app

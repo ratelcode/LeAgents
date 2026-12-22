@@ -96,4 +96,5 @@ class TrainAgent:
         if not checkpoint.exists():
             self.bus.emit(Event(run_id, "train", "warning", cycle,
                                 {"msg": f"expected checkpoint missing: {checkpoint}"}))
+            raise TrainError(f"expected checkpoint missing: {checkpoint}")
         return CheckpointRecord(policy_type=rung.name, path=str(checkpoint), cycle=cycle)

@@ -23,3 +23,16 @@ def test_run_cycle_checkpoint_roundtrip(tmp_path):
     assert runs[0]["status"] == "finished"
     cycles = store.cycles_for("run1")
     assert cycles[0]["decision"] == "promote" and cycles[0]["stage"] == "done"
+    store.close()
+
+
+def test_pending_checkpoint_and_get_run(tmp_path):
+    store = JobStore(tmp_path / "leagents.db")
+    store.create_run("run1", "{}")
+    ckpt = store.add_checkpoint("run1", 0, "smolvla", "/ckpt/a")
+    store.set_pending_checkpoint("run1", ckpt)
+    run = store.get_run("run1")
+    assert run is not None and run["pending_checkpoint_id"] == ckpt
+    store.set_pending_checkpoint("run1", None)
+    assert store.get_run("run1")["pending_checkpoint_id"] is None
+    store.close()

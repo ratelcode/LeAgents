@@ -237,6 +237,9 @@ def test_loop_has_no_rollout_adaptation_stage(loop_config, constitution, tmp_pat
         def run(self, **kwargs):
             return DatasetRef(repo_id="local/mix", root="/roots/mix", num_episodes=5), {}
 
+        def blend(self, run_id, cycle, workdir, seed, mix):
+            return seed
+
     loop_config.budgets.max_cycles = 2
     controller = LoopController(
         cfg=loop_config,
@@ -256,3 +259,38 @@ def test_loop_has_no_rollout_adaptation_stage(loop_config, constitution, tmp_pat
     assert len(cmds) == 2
     assert not any("train_adapt" in a for cmd in cmds for a in cmd)
     assert not any("--dataset.root=/roots/mix" in a for cmd in cmds for a in cmd)
+
+
+def test_blend_skips_without_local_roots(constitution, bus, tmp_path):
+    agent = _agent(constitution, bus, make_rollout_runner({"kept": 1, "attempts": 1}))
+    seed = DatasetRef(repo_id="org/seed", num_episodes=4)
+    mix = DatasetRef(repo_id="local/mix", root=str(tmp_path / "mix"), num_episodes=2)
+    assert agent.blend("r1", 1, tmp_path, seed, mix) is seed
+
+
+def test_blend_merges_when_both_roots_exist(constitution, bus, tmp_path):
+    seen = []
+
+    def spy_runner(cmd, log_path):
+        seen.append(list(cmd))
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("merge\n")
+        return RunResult(list(cmd), 0, 1.0, log_path)
+
+    agent = _agent(constitution, bus, spy_runner)
+    seed = DatasetRef(repo_id="org/seed", root=str(tmp_path / "seed"), num_episodes=4)
+    mix = DatasetRef(repo_id="local/mix", root=str(tmp_path / "mix"), num_episodes=2)
+    blended = agent.blend("r1", 1, tmp_path, seed, mix)
+    assert blended.repo_id == "local/r1-cotrain-c1"
+    assert blended.num_episodes == 6
+    assert seen and seen[0][0] == "lerobot-edit-dataset"
+
+
+def test_residual_command_includes_path_and_task(constitution, bus, tmp_path):
+    agent = _agent(constitution, bus, make_rollout_runner({"kept": 1, "attempts": 1}))
+    cmd = agent.build_command(
+        _ckpt(), tmp_path / "rollouts", "local/r",
+        residual_path="/tmp/residual_task4", task_id=4,
+    )
+    assert "--residual-path=/tmp/residual_task4" in cmd
+    assert "--task-id=4" in cmd

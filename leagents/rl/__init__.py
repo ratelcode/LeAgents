@@ -25,8 +25,8 @@ P2.1 (need lerobot; GPU for real runs — import these modules directly):
   update math copied out of lerobot's learner (never imported), plus the
   held-out inner gate. Entrypoint: ``leagents.scripts.train_residual``.
 
-Pending (P2.3): the ``--residual-path`` collector flag (TODO in
-``leagents/scripts/collect_rollouts.py``).
+P2.3: ``collect_rollouts --residual-path`` wraps the base with the trained
+residual so the harvest rolls out the composed policy.
 
 Note: ``config`` and ``safety`` import only pydantic/stdlib, so ``leagents.config``
 (which pulls in ``ResidualRLConfig``) stays torch-free. ``ComposedPolicy`` needs

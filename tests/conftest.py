@@ -44,6 +44,9 @@ def make_eval_runner(scores: list[float], duration_s: float = 60.0):
                 {
                     "overall": {"pc_success": score * 100.0},
                     "per_group": {"suite_a": {"pc_success": score * 100.0}},
+                    "per_task": [
+                        {"task_id": 0, "metrics": {"pc_success": score * 100.0}},
+                    ],
                 }
             )
         )
