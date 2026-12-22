@@ -136,6 +136,10 @@
   <div class="panel"><h2>Runs</h2><div id="runs"><div class="empty">no runs yet</div></div></div>
   <div class="col">
     <div class="tiles" id="tiles"></div>
+    <div class="panel" id="demo-note-panel" hidden>
+      <h2>Bundled demo</h2>
+      <div id="demo-note" class="empty"></div>
+    </div>
     <div class="panel" id="approval-panel" hidden>
       <h2>Pending approval</h2>
       <div class="approve-row">
@@ -213,6 +217,9 @@ function renderDetail(d) {
     ["blessed policy", d.blessed ? esc(d.blessed.policy_type) : "—"],
     ["status", esc(d.status)],
   ].map(([l, v]) => `<div class="tile"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
+
+  $("demo-note-panel").hidden = !d.demo_note;
+  if (d.demo_note) $("demo-note").textContent = d.demo_note;
 
   const pending = d.pending_checkpoint_id;
   $("approval-panel").hidden = !pending;

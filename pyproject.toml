@@ -18,7 +18,8 @@ dependencies = [
 [project.optional-dependencies]
 # LeRobot moves fast (see DESIGN.md §6). 0.7 needs the training extra
 # (dataset + Trackio) plus the policy/sim extras used by the loop.
-lerobot = ["lerobot[training,smolvla,libero]==0.7.1"]
+# `pi` is required when the ladder escalates from SmolVLA to π0.5.
+lerobot = ["lerobot[training,smolvla,libero,pi]==0.7.1"]
 dash = ["fastapi>=0.110", "uvicorn>=0.29"]
 # LLM adapters: `openai` covers OpenAI, Gemini (OpenAI-compatible endpoint),
 # and local Ollama/vLLM; `anthropic` covers Claude.

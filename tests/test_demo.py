@@ -33,6 +33,9 @@ def test_demo_installs_full_run(tmp_path):
 
     assert (workdir / run_id / "events.jsonl").exists()
     assert (knowledge / "tasks" / "libero_spatial.md").exists()
+    note = (workdir / run_id / "demo_note.txt").read_text()
+    assert "0%" in note
+    assert "63%" in note
 
 
 def test_demo_is_idempotent(tmp_path):

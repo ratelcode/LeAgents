@@ -208,6 +208,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     run_id, installed = install_demo(Path(args.workdir), Path(args.knowledge))
     verb = "installed" if installed else "already present"
     print(f"demo run {run_id} {verb} in {args.workdir}/")
+    print("this is the 2026-07-04 0% failure run; the 63% → 72% success is in the README")
     print("view it:  leagents status   |   leagents dash  →  http://127.0.0.1:8321")
     return 0
 
@@ -298,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
                          help="also install leagents[lerobot] with the CMake compat env")
     setup_p.set_defaults(fn=cmd_setup)
 
-    demo_p = sub.add_parser("demo", help="install the bundled sample run (real 3-cycle M0)")
+    demo_p = sub.add_parser("demo", help="install the bundled 2026-07-04 0% failure run")
     demo_p.add_argument("-w", "--workdir", default="runs")
     demo_p.add_argument("-k", "--knowledge", default="knowledge")
     demo_p.set_defaults(fn=cmd_demo)
