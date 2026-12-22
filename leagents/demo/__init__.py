@@ -38,6 +38,8 @@ def install_demo(workdir: Path, knowledge_root: Path) -> tuple[str, bool]:
     run_dir = workdir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(data / "events.jsonl", run_dir / "events.jsonl")
+    if manifest.get("note"):
+        (run_dir / "demo_note.txt").write_text(manifest["note"] + "\n")
     for video in manifest["videos"]:
         dest = run_dir / video["dest"]
         dest.parent.mkdir(parents=True, exist_ok=True)
