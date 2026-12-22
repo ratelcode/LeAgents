@@ -73,7 +73,16 @@ def test_run_detail_parses_eval_and_gpu_seconds(client):
     ]
     assert detail["gpu_seconds"] == 3600.0
     assert detail["config"]["budgets"]["max_cycles"] == 3
+    assert detail["demo_note"] is None
     assert client.get("/api/runs/nope").status_code == 404
+
+
+def test_run_detail_includes_demo_note(client, tmp_path):
+    (tmp_path / "runs" / "run1" / "demo_note.txt").write_text(
+        "Bundled 2026-07-04 failure run: flat 0%.\n"
+    )
+    detail = client.get("/api/runs/run1").json()
+    assert "0%" in detail["demo_note"]
 
 
 def test_events_cursor_pagination(client):

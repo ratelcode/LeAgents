@@ -1,5 +1,6 @@
 {
  "run_id": "20260704-121559-m0-libero-smolvla",
+ "note": "Bundled 2026-07-04 failure run: flat 0% from the suite-prefix bug (promote → iterate → iterate). The later 63% → 72% data-growth run is documented in the README.",
  "run": {
   "status": "finished",
   "stop_reason": "budget: max_cycles",

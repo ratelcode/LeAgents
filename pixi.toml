@@ -42,7 +42,7 @@ leagents = { path = ".", editable = true, extras = ["dev", "dash"] }
 evdev = "*"
 
 [feature.lerobot.pypi-dependencies]
-lerobot = { version = "==0.7.1", extras = ["training", "smolvla", "libero"] }
+lerobot = { version = "==0.7.1", extras = ["training", "smolvla", "libero", "pi"] }
 
 [feature.lerobot.activation.env]
 MUJOCO_GL = "egl"

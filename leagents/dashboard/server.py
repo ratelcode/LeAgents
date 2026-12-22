@@ -23,6 +23,14 @@ from leagents.store import JobStore
 _STATIC = Path(__file__).parent / "static" / "index.html"
 
 
+def _demo_note(run_dir: Path) -> str | None:
+    path = run_dir / "demo_note.txt"
+    if not path.exists():
+        return None
+    note = path.read_text().strip()
+    return note or None
+
+
 def _gpu_seconds(events_path: Path) -> float:
     total = 0.0
     if events_path.exists():
@@ -112,6 +120,7 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
                 "checkpoints": checkpoints,
                 "blessed": s.blessed_checkpoint(run_id),
                 "gpu_seconds": _gpu_seconds(workdir / run_id / "events.jsonl"),
+                "demo_note": _demo_note(workdir / run_id),
             }
 
     @app.get("/api/runs/{run_id}/curves")
