@@ -109,6 +109,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     bus = EventBus(workdir / "events.jsonl")
     bus.subscribe(_print_event)
+    otel_endpoint = os.environ.get("LEAGENTS_OTEL_ENDPOINT")
+    if otel_endpoint:
+        from leagents.events.otel import make_otel_subscriber
+
+        bus.subscribe(make_otel_subscriber(otel_endpoint))
     store = JobStore(cfg.workdir / "leagents.db")
     constitution = Constitution.from_yaml(cfg.constitution)
     if cfg.budgets.job_timeout_s:
