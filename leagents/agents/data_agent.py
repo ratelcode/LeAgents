@@ -60,6 +60,8 @@ class DataAgent:
             f"--suite={self.task_filter}",
             f"--limit={proposal.num_episodes}",
         ]
+        if proposal.action == "recollect_failing" and proposal.focus_tasks:
+            cmd.append("--focus-tasks=" + ",".join(proposal.focus_tasks))
         log_path = workdir / f"cycle_{cycle}" / "select_episodes.log"
         self.bus.emit(Event(run_id, "collect", "job_started", cycle, {"cmd": cmd}))
         result = self.runner(cmd, log_path)
@@ -73,12 +75,17 @@ class DataAgent:
             raise DataError(f"episode selection failed (exit {result.exit_code}), "
                             f"see {result.log_path}")
         summary = self._parse_summary(result.log_path)
+        counts = {
+            str(task): int(count)
+            for task, count in (summary.get("per_task") or {}).items()
+        }
         return DatasetRef(
             repo_id=proposal.dataset,
             episodes=summary["episodes"],
             num_episodes=summary["selected"],
             notes=f"{proposal.notes} | suite={self.task_filter}, "
                   f"{summary['tasks_covered']}/{summary['suite_tasks']} tasks covered",
+            per_task_counts=counts,
         )
 
     @staticmethod

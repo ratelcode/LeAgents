@@ -75,3 +75,20 @@ def test_proposer_full_dataset_by_default():
     from leagents.orchestrator import DeterministicProposer
 
     assert DeterministicProposer("org/seed").propose(0, None).num_episodes is None
+
+
+def test_proposer_focuses_failing_tasks_and_records_coverage():
+    from leagents.contracts import EvalReport
+    from leagents.orchestrator import DeterministicProposer
+
+    report = EvalReport(
+        checkpoint="/ckpt", env_type="libero", task_suite="libero_spatial",
+        n_episodes=10, success_rate=0.5, per_task={"0": 0.8, "5": 0.2},
+    )
+    proposal = DeterministicProposer("org/seed").propose(
+        1, report, coverage={"pick up the red bowl": 4, "on the ramekin": 2}
+    )
+    assert proposal.action == "recollect_failing"
+    assert proposal.focus_tasks == ["5"]
+    assert "coverage:" in proposal.notes
+    assert "on the ramekin=2" in proposal.notes

@@ -38,6 +38,11 @@ def test_m0_libero_dry_run(tmp_path, monkeypatch):
     events = (tmp_path / "runs" / "dry-m0" / "events.jsonl").read_text()
     assert "select_episodes" in events
     assert "cycle_started" in events
+    cycle1 = (tmp_path / "runs" / "dry-m0" / "cycle_1" / "select_episodes.log")
+    # the dry runner records the command it was given via the data agent log
+    events_text = events
+    assert "--focus-tasks=5" in events_text
+    assert cycle1.exists()
 
 
 def test_dry_runner_fakes_select_summary(tmp_path):
