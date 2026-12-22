@@ -24,7 +24,8 @@ def client(tmp_path):
     ckpt = store.add_checkpoint("run1", 0, "smolvla", "/ckpt/a")
     store.attach_eval(
         ckpt,
-        {"success_rate": 0.42, "raw": {"overall": {"video_paths": [video_rel]}}},
+        {"success_rate": 0.42, "per_task": {"0": 0.4, "5": 0.2},
+         "raw": {"overall": {"video_paths": [video_rel]}}},
     )
     store.bless("run1", ckpt)
     store.finish_cycle("run1", 0, "promote")
@@ -32,6 +33,10 @@ def client(tmp_path):
 
     events_dir = workdir / "run1"
     events_dir.mkdir(parents=True, exist_ok=True)
+    (events_dir / "cycle_0").mkdir(parents=True, exist_ok=True)
+    (events_dir / "cycle_0" / "train.log").write_text(
+        "step:100 loss:0.42\nstep:200 loss:0.21\n"
+    )
     (events_dir / "events.jsonl").write_text(
         json.dumps({"run_id": "run1", "stage": "train", "kind": "job_finished",
                     "cycle": 0, "payload": {"duration_s": 3600.0}, "ts": 1.0}) + "\n"
@@ -63,6 +68,9 @@ def test_runs_endpoint(client):
 def test_run_detail_parses_eval_and_gpu_seconds(client):
     detail = client.get("/api/runs/run1").json()
     assert detail["checkpoints"][0]["success_rate"] == 0.42
+    assert detail["checkpoints"][0]["per_task"] == [
+        {"task": "0", "success_rate": 0.4}, {"task": "5", "success_rate": 0.2}
+    ]
     assert detail["gpu_seconds"] == 3600.0
     assert detail["config"]["budgets"]["max_cycles"] == 3
     assert client.get("/api/runs/nope").status_code == 404
@@ -75,12 +83,24 @@ def test_events_cursor_pagination(client):
     assert second["events"] == [] and second["next"] == 2
 
 
+def test_train_curves_parsed_from_log(client):
+    series = client.get("/api/runs/run1/curves").json()
+    assert series == [{"cycle": 0, "points": [
+        {"step": 100.0, "loss": 0.42}, {"step": 200.0, "loss": 0.21}
+    ]}]
+    assert "Train loss" in client.get("/").text
+    assert "Per-task success" in client.get("/").text
+
+
 def test_videos_listed_and_served(client):
     groups = client.get("/api/runs/run1/videos").json()
     assert groups == [{"cycle": 0, "videos": ["runs/run1/cycle_0/eval/videos/ep0.mp4"]}]
     served = client.get("/api/video", params={"path": groups[0]["videos"][0]})
     assert served.status_code == 200
     assert served.headers["content-type"] == "video/mp4"
+    # workdir-relative paths also resolve when the workdir is not named "runs"
+    nested = client.get("/api/video", params={"path": "run1/cycle_0/eval/videos/ep0.mp4"})
+    assert nested.status_code == 200
 
 
 def test_video_path_traversal_refused(client):

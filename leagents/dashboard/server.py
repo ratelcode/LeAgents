@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from leagents.dashboard.curves import collect_run_curves, per_task_rows
 from leagents.store import JobStore
 
 _STATIC = Path(__file__).parent / "static" / "index.html"
@@ -92,6 +93,7 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
                     {
                         **{k: v for k, v in ckpt.items() if k != "eval_json"},
                         "success_rate": eval_data.get("success_rate") if eval_data else None,
+                        "per_task": per_task_rows(eval_data),
                     }
                 )
             return {
@@ -102,6 +104,10 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
                 "blessed": s.blessed_checkpoint(run_id),
                 "gpu_seconds": _gpu_seconds(workdir / run_id / "events.jsonl"),
             }
+
+    @app.get("/api/runs/{run_id}/curves")
+    def run_curves(run_id: str) -> list[dict[str, Any]]:
+        return collect_run_curves(workdir / run_id)
 
     @app.get("/api/runs/{run_id}/videos")
     def run_videos(run_id: str) -> list[dict[str, Any]]:
@@ -126,9 +132,19 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
         from fastapi.responses import FileResponse
 
         base = workdir.resolve()
-        candidate = Path(path)
-        candidate = (candidate if candidate.is_absolute() else base.parent / candidate).resolve()
-        if base not in candidate.parents or candidate.suffix != ".mp4" or not candidate.exists():
+        raw = Path(path)
+        guesses = [raw] if raw.is_absolute() else [
+            base.parent / raw,
+            base / raw,
+            base / Path(*raw.parts[1:]) if raw.parts[:1] == ("runs",) else base / raw,
+        ]
+        candidate = None
+        for guess in guesses:
+            resolved = guess.resolve()
+            if base in resolved.parents and resolved.suffix == ".mp4" and resolved.exists():
+                candidate = resolved
+                break
+        if candidate is None:
             raise HTTPException(404, "video not found")
         return FileResponse(candidate, media_type="video/mp4")
 
