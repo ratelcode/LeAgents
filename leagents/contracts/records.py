@@ -19,6 +19,8 @@ class Proposal(BaseModel):
     dataset: str
     num_episodes: int | None = None  # None -> full dataset
     notes: str = ""
+    # Eval task ids or language strings that should receive extra seed episodes.
+    focus_tasks: list[str] = Field(default_factory=list)
 
 
 class DatasetRef(BaseModel):
@@ -31,6 +33,7 @@ class DatasetRef(BaseModel):
     episodes: list[int] | None = None
     num_episodes: int | None = None
     notes: str = ""
+    per_task_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class CheckpointRecord(BaseModel):

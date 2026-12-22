@@ -32,14 +32,38 @@ def normalize(text: str) -> str:
     return " ".join(text.lower().strip().split())
 
 
+def resolve_focus_tasks(
+    focus_tasks: list[str] | None,
+    suite_languages: list[str],
+    available: set[str],
+) -> set[str]:
+    """Map eval task ids or language strings onto normalized suite tasks."""
+    focused: set[str] = set()
+    languages = [normalize(lang) for lang in suite_languages]
+    for raw in focus_tasks or []:
+        key = normalize(str(raw))
+        if key in available:
+            focused.add(key)
+            continue
+        if str(raw).isdigit():
+            idx = int(raw)
+            if 0 <= idx < len(languages) and languages[idx] in available:
+                focused.add(languages[idx])
+    return focused
+
+
 def select_balanced(
     episode_tasks: list[tuple[int, str]],
     suite_languages: list[str],
     limit: int,
+    focus_tasks: list[str] | None = None,
 ) -> tuple[list[int], dict[str, int]]:
-    """Pick up to ``limit`` episode indices matching the suite, round-robin
-    across tasks so coverage stays balanced. Pure function; dataset order is
-    preserved within each task."""
+    """Pick up to ``limit`` episode indices matching the suite.
+
+    Every matched task gets one episode first so coverage stays complete.
+    Remaining slots go round-robin, with failing ``focus_tasks`` receiving
+    two picks per turn. Pure function; dataset order is preserved within
+    each task."""
     wanted = {normalize(lang) for lang in suite_languages}
     by_task: dict[str, list[int]] = {}
     for index, task in episode_tasks:
@@ -50,11 +74,25 @@ def select_balanced(
     selected: list[int] = []
     counts: dict[str, int] = {task: 0 for task in by_task}
     queues = {task: list(indices) for task, indices in by_task.items()}
+    focused = resolve_focus_tasks(focus_tasks, suite_languages, set(by_task))
+
+    def take(task: str) -> bool:
+        if queues[task] and len(selected) < limit:
+            selected.append(queues[task].pop(0))
+            counts[task] += 1
+            return True
+        return False
+
+    for task in list(queues):
+        take(task)
     while len(selected) < limit and any(queues.values()):
+        progressed = False
         for task in list(queues):
-            if queues[task] and len(selected) < limit:
-                selected.append(queues[task].pop(0))
-                counts[task] += 1
+            picks = 2 if task in focused else 1
+            for _ in range(picks):
+                progressed = take(task) or progressed
+        if not progressed:
+            break
     return sorted(selected), counts
 
 
@@ -128,6 +166,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo-id", required=True)
     parser.add_argument("--suite", required=True, help="e.g. libero_spatial")
     parser.add_argument("--limit", type=int, required=True)
+    parser.add_argument("--focus-tasks", default="",
+                        help="comma-separated failing task ids or language strings")
     parser.add_argument("--no-download", action="store_true",
                         help="skip ensuring the selected episodes' shards are local")
     return parser
@@ -155,7 +195,10 @@ def main(argv: list[str] | None = None) -> int:
         for _, row in frame.iterrows()
     ]
 
-    selected, counts = select_balanced(episode_tasks, languages, args.limit)
+    focus = [part for part in args.focus_tasks.split(",") if part.strip()]
+    selected, counts = select_balanced(
+        episode_tasks, languages, args.limit, focus_tasks=focus or None
+    )
 
     fetched = 0
     needed: list[str] = []

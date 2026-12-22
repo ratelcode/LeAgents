@@ -52,7 +52,14 @@ def _dry_runner_with_synthetic_eval(cmd, log_path):
         if out:
             Path(out).mkdir(parents=True, exist_ok=True)
             (Path(out) / "eval_info.json").write_text(
-                json.dumps({"overall": {"pc_success": 50.0}, "dry_run": True})
+                json.dumps({
+                    "overall": {"pc_success": 50.0},
+                    "per_task": [
+                        {"task_id": i, "metrics": {"pc_success": 40.0 if i == 5 else 60.0}}
+                        for i in range(10)
+                    ],
+                    "dry_run": True,
+                })
             )
     elif any("leagents.scripts.train_residual" in a for a in cmd):
         out = next((a.split("=", 1)[1] for a in cmd if a.startswith("--out=")), None)
@@ -90,7 +97,8 @@ def _dry_runner_with_synthetic_eval(cmd, log_path):
         log_path.write_text(json.dumps({
             "episodes": list(range(limit)), "selected": limit,
             "suite_tasks": 10, "tasks_covered": 10, "shards_fetched": 0,
-            "shards_needed": 0, "dry_run": True,
+            "shards_needed": 0, "per_task": {str(i): max(1, limit // 10) for i in range(10)},
+            "dry_run": True,
         }) + "\n")
     return result
 

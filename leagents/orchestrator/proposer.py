@@ -17,7 +17,12 @@ from leagents.llm import LLMClient
 
 
 class Proposer(Protocol):
-    def propose(self, cycle: int, last_report: EvalReport | None) -> Proposal: ...
+    def propose(
+        self,
+        cycle: int,
+        last_report: EvalReport | None,
+        coverage: dict[str, int] | None = None,
+    ) -> Proposal: ...
 
 
 class DeterministicProposer:
@@ -42,23 +47,44 @@ class DeterministicProposer:
         n = int(self.initial_episodes * self.growth**cycle)
         return min(n, self.max_episodes) if self.max_episodes else n
 
-    def propose(self, cycle: int, last_report: EvalReport | None) -> Proposal:
+    def propose(
+        self,
+        cycle: int,
+        last_report: EvalReport | None,
+        coverage: dict[str, int] | None = None,
+    ) -> Proposal:
         num_episodes = self._episodes_for(cycle)
+        coverage_note = _coverage_note(coverage)
         if last_report is None or not last_report.per_task:
             return Proposal(
-                action="reuse_seed", dataset=self.seed_dataset, num_episodes=num_episodes
+                action="reuse_seed",
+                dataset=self.seed_dataset,
+                num_episodes=num_episodes,
+                notes=coverage_note,
             )
         failing = sorted(
             task
             for task, score in last_report.per_task.items()
             if score < self.failing_threshold
         )
+        notes = f"focus tasks: {failing[:5]}" if failing else "no failing tasks"
+        if coverage_note:
+            notes = f"{notes}; {coverage_note}"
         return Proposal(
             action="recollect_failing",
             dataset=self.seed_dataset,
             num_episodes=num_episodes,
-            notes=f"focus tasks: {failing[:5]}" if failing else "no failing tasks",
+            notes=notes,
+            focus_tasks=failing,
         )
+
+
+def _coverage_note(coverage: dict[str, int] | None) -> str:
+    if not coverage:
+        return ""
+    counts = ", ".join(f"{task}={n}" for task, n in sorted(coverage.items()))
+    thin = [task for task, n in sorted(coverage.items()) if n <= min(coverage.values())]
+    return f"coverage: {counts}; thin tasks: {thin[:5]}"
 
 
 _PROPOSER_SYSTEM = (
@@ -95,11 +121,17 @@ class LLMProposer:
         )[: self.max_pages]
         return "\n\n".join(f"<page path={p}>\n{p.read_text()}\n</page>" for p in pages)
 
-    def propose(self, cycle: int, last_report: EvalReport | None) -> Proposal:
+    def propose(
+        self,
+        cycle: int,
+        last_report: EvalReport | None,
+        coverage: dict[str, int] | None = None,
+    ) -> Proposal:
         prompt = (
             f"Cycle: {cycle}\n"
             f"Seed dataset: {self.fallback.seed_dataset}\n"
-            f"Last eval report: {last_report.model_dump_json() if last_report else 'none'}\n\n"
+            f"Last eval report: {last_report.model_dump_json() if last_report else 'none'}\n"
+            f"Last seed coverage: {json.dumps(coverage or {}, sort_keys=True)}\n\n"
             f"Knowledge pages (most recently updated first):\n{self._knowledge_context()}"
         )
         reply = self.llm.complete(prompt, system=_PROPOSER_SYSTEM)
@@ -107,12 +139,18 @@ class LLMProposer:
             start, end = reply.index("{"), reply.rindex("}") + 1
             data = json.loads(reply[start:end])
             proposal = Proposal.model_validate(data)
-            return _pin_proposal(proposal, self.fallback, cycle)
+            return _pin_proposal(proposal, self.fallback, cycle, last_report, coverage)
         except (ValueError, TypeError):  # no/empty/unparseable reply -> deterministic
-            return self.fallback.propose(cycle, last_report)
+            return self.fallback.propose(cycle, last_report, coverage)
 
 
-def _pin_proposal(proposal: Proposal, fallback: DeterministicProposer, cycle: int) -> Proposal:
+def _pin_proposal(
+    proposal: Proposal,
+    fallback: DeterministicProposer,
+    cycle: int,
+    last_report: EvalReport | None,
+    coverage: dict[str, int] | None,
+) -> Proposal:
     """The LLM may advise action/notes; dataset and episode caps stay pinned."""
     episodes = proposal.num_episodes
     if episodes is None:
@@ -120,9 +158,11 @@ def _pin_proposal(proposal: Proposal, fallback: DeterministicProposer, cycle: in
     elif fallback.max_episodes is not None:
         episodes = min(max(1, int(episodes)), fallback.max_episodes)
     action = proposal.action if proposal.action in {"reuse_seed", "recollect_failing"} else "reuse_seed"
+    pinned = fallback.propose(cycle, last_report, coverage)
     return Proposal(
         action=action,
         dataset=fallback.seed_dataset,
         num_episodes=episodes,
         notes=proposal.notes[:500],
+        focus_tasks=pinned.focus_tasks if action == "recollect_failing" else [],
     )

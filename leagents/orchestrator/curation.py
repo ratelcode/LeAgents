@@ -80,18 +80,30 @@ class CuratedProposer:
         )[:limit]
         return "\n\n".join(f"<page {p.name}>\n{p.read_text()[:2000]}\n</page>" for p in pages)
 
-    def _context(self, cycle: int, last_report: EvalReport | None) -> str:
+    def _context(
+        self,
+        cycle: int,
+        last_report: EvalReport | None,
+        coverage: dict[str, int] | None = None,
+    ) -> str:
         schedule = self.fallback._episodes_for(cycle)
         return (
             f"Cycle: {cycle}\n"
             f"Seed dataset (the ONLY allowed dataset): {self.fallback.seed_dataset}\n"
             f"Schedule suggestion for this cycle: {schedule} episodes"
             f" (hard cap: {self.data_cfg.max_episodes})\n"
-            f"Last eval: {last_report.model_dump_json(exclude={'raw'}) if last_report else 'none'}\n\n"
+            f"Last eval: {last_report.model_dump_json(exclude={'raw'}) if last_report else 'none'}\n"
+            f"Last seed coverage: {json.dumps(coverage or {}, sort_keys=True)}\n\n"
             f"Knowledge pages (newest first):\n{self._knowledge_context()}"
         )
 
-    def _sanitize(self, raw: dict, cycle: int) -> Proposal | None:
+    def _sanitize(
+        self,
+        raw: dict,
+        cycle: int,
+        last_report: EvalReport | None = None,
+        coverage: dict[str, int] | None = None,
+    ) -> Proposal | None:
         """Deterministic guardrails — the LLM proposes, these rules dispose."""
         if not isinstance(raw, dict) or raw.get("action") not in _ACTIONS:
             return None
@@ -102,23 +114,34 @@ class CuratedProposer:
                 episodes = min(episodes, self.data_cfg.max_episodes)
         else:
             episodes = self.fallback._episodes_for(cycle)
+        pinned = self.fallback.propose(cycle, last_report, coverage)
+        action = raw["action"]
         return Proposal(
-            action=raw["action"],
+            action=action,
             dataset=self.fallback.seed_dataset,  # pinned: no dataset switching in M1
             num_episodes=episodes,
             notes=str(raw.get("notes", ""))[:500],
+            focus_tasks=pinned.focus_tasks if action == "recollect_failing" else [],
         )
 
     # -- pipeline ------------------------------------------------------------
-    def propose(self, cycle: int, last_report: EvalReport | None) -> Proposal:
-        context = self._context(cycle, last_report)
+    def propose(
+        self,
+        cycle: int,
+        last_report: EvalReport | None,
+        coverage: dict[str, int] | None = None,
+    ) -> Proposal:
+        context = self._context(cycle, last_report, coverage)
         try:
             reply = self.llm.complete(
                 context, system=_PROPOSE_SYSTEM.format(k=self.candidates),
                 max_tokens=self.max_tokens,
             )
             candidates = [
-                p for p in (self._sanitize(c, cycle) for c in extract_json(reply, "[", "]"))
+                p for p in (
+                    self._sanitize(c, cycle, last_report, coverage)
+                    for c in extract_json(reply, "[", "]")
+                )
                 if p is not None
             ]
             if not candidates:
@@ -154,7 +177,9 @@ class CuratedProposer:
                     f"{context}\n\nWinning plan:\n{best.model_dump_json()}",
                     system=_REFINE_SYSTEM, max_tokens=self.max_tokens,
                 )
-                refined = self._sanitize(extract_json(refined_reply), cycle)
+                refined = self._sanitize(
+                    extract_json(refined_reply), cycle, last_report, coverage
+                )
                 if refined is not None:
                     final = refined
             except Exception:
@@ -163,4 +188,4 @@ class CuratedProposer:
             return final
         except Exception as exc:  # any unusable stage -> deterministic fallback
             self._emit("curation_fallback", cycle, {"error": repr(exc)[:200]})
-            return self.fallback.propose(cycle, last_report)
+            return self.fallback.propose(cycle, last_report, coverage)

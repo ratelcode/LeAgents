@@ -107,6 +107,7 @@ class LoopController:
         last_report = (
             EvalReport.model_validate(saved["last_report"]) if saved.get("last_report") else None
         )
+        last_coverage: dict[str, int] = dict(saved.get("last_coverage") or {})
         mix_raw = saved.get("rollout_mix")
         rollout_mix = DatasetRef.model_validate(mix_raw) if mix_raw else None
         start_cycle = int(saved.get("next_cycle", 0))
@@ -142,6 +143,7 @@ class LoopController:
                     "rung_idx": rung_idx, "baseline": baseline, "history": history,
                     "next_cycle": start_cycle,
                     "last_report": last_report.model_dump(),
+                    "last_coverage": last_coverage,
                     "rollout_mix": rollout_mix.model_dump() if rollout_mix else None,
                 })
 
@@ -156,10 +158,12 @@ class LoopController:
                 self.bus.emit(Event(run_id, "orchestrator", "cycle_started", cycle,
                                     {"policy": rung.name}))
 
-                proposal = self.proposer.propose(cycle, last_report)
+                proposal = self.proposer.propose(cycle, last_report, last_coverage)
                 dataset = self.data_agent.run(
                     run_id=run_id, cycle=cycle, proposal=proposal, workdir=workdir
                 )
+                if dataset.per_task_counts:
+                    last_coverage = dict(dataset.per_task_counts)
                 if (
                     rollout_mix is not None
                     and self.improve_agent is not None
@@ -246,6 +250,7 @@ class LoopController:
                         self._save_state(workdir, {
                             "rung_idx": rung_idx, "baseline": baseline, "history": history,
                             "next_cycle": cycle + 1, "last_report": report.model_dump(),
+                            "last_coverage": last_coverage,
                             "rollout_mix": rollout_mix.model_dump() if rollout_mix else None,
                             "pending_promote": True,
                         })
@@ -284,6 +289,7 @@ class LoopController:
                     "rung_idx": rung_idx, "baseline": baseline, "history": history,
                     "next_cycle": cycle + 1,
                     "last_report": last_report.model_dump() if last_report else None,
+                    "last_coverage": last_coverage,
                     "rollout_mix": rollout_mix.model_dump() if rollout_mix else None,
                 })
 
