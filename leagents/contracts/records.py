@@ -48,3 +48,6 @@ class EvalReport(BaseModel):
     success_rate: float  # fraction in [0, 1]
     per_task: dict[str, float] = Field(default_factory=dict)
     raw: dict[str, Any] = Field(default_factory=dict)
+    held_out_suite: str | None = None
+    held_out_success_rate: float | None = None
+    held_out_per_task: dict[str, float] = Field(default_factory=dict)

@@ -2,9 +2,9 @@
 
 The vulnerability is an unauthenticated pickle RCE over lerobot's plaintext
 gRPC (``lerobot/transport/utils.py`` ``pickle.load``), reached by the RL
-actor/learner services and the async-inference server — fixed only in
-lerobot >= 0.6.0. Phase 2 reuses lerobot's transport-FREE SAC math in a single
-process and must never import that surface.
+actor/learner services and the async-inference server — fixed in
+lerobot >= 0.6.0. Phase 2 reuses lerobot's transport-FREE Gaussian-actor math
+in a single process and must never import that surface.
 
 This is a code-level, always-on guard (not config-dependent — a missing or
 edited constitution must not be able to disable the CVE check). The
@@ -18,11 +18,16 @@ import sys
 from typing import Iterable
 
 # Prefixes that must never appear in ``sys.modules`` while residual RL runs.
+# lerobot 0.7's policy package transitively imports the zenoh protocol
+# namespace (`lerobot.transport`, `.protocol`, `.zenoh`). The CVE pickle
+# helpers live in `lerobot.transport.utils`; the gRPC stubs stay denied too.
 FORBIDDEN_MODULE_PREFIXES: tuple[str, ...] = (
     "lerobot.rl.actor",
     "lerobot.rl.learner",
     "lerobot.rl.learner_service",
-    "lerobot.transport",
+    "lerobot.transport.utils",
+    "lerobot.transport.services_pb2",
+    "lerobot.transport.services_pb2_grpc",
 )
 
 
@@ -50,5 +55,6 @@ def assert_cve_safe(modules: Iterable[str] | None = None) -> None:
         raise CveSafetyError(
             "CVE-2026-25874: residual RL must not import lerobot's gRPC/pickle "
             f"transport or RL services, but these are loaded: {hits}. Reuse only "
-            "the transport-free SAC math (lerobot.policies.sac, lerobot.rl.buffer)."
+            "the transport-free Gaussian-actor math "
+            "(lerobot.policies.gaussian_actor, lerobot.rl.buffer)."
         )

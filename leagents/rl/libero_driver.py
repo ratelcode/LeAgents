@@ -20,7 +20,7 @@ Verified env quirks handled here (the terminal/bootstrap logic itself lives in
 
 CVE-2026-25874: imports only ``lerobot.envs.*``, ``lerobot.policies.*`` and
 ``lerobot.processor`` — all verified transport-free. Never ``lerobot.rl.actor/
-learner`` or ``lerobot.transport``.
+learner`` or ``lerobot.transport.utils``.
 """
 
 from __future__ import annotations
@@ -86,7 +86,7 @@ class LiberoResidualEnv:
     def __init__(self, suite_name: str, task_id: int, *, seed: int = 0):
         resolve_libero_config()
         from libero.libero import benchmark
-        from lerobot.envs.libero import TASK_SUITE_MAX_STEPS, LiberoEnv
+        from lerobot.sim.integrations.libero import TASK_SUITE_MAX_STEPS, LiberoEnv
 
         suite = benchmark.get_benchmark_dict()[suite_name]()
         self._env = LiberoEnv(
@@ -155,6 +155,22 @@ def _libero_processor_step():
 
         _PROCESSOR_STEP = LiberoProcessorStep()
     return _PROCESSOR_STEP
+
+
+def _policy_action_tensor(output):
+    """lerobot 0.7 may return a PolicyOutput dict instead of a bare tensor."""
+    if isinstance(output, dict) and "action" in output:
+        return output["action"]
+    return output
+
+
+def _flatten_libero_obs(batch, env_preprocessor):
+    """Raw LiberoEnv obs still nest robot_state. lerobot 0.7's LiberoEnvConfig
+    processors are identity because vector envs already emit canonical keys, so
+    apply LiberoProcessorStep here when the flat state is missing."""
+    if "observation.state" not in batch:
+        batch = _libero_processor_step().observation(batch)
+    return env_preprocessor(batch)
 
 
 def _batch_np(obs):
@@ -232,8 +248,10 @@ class SmolVLABase:
         with torch.inference_mode():
             batch = preprocess_observation(_batch_np(raw_obs))
             batch["task"] = [self.task_text]
-            batch = self._policy_batch(batch)
+            batch = _flatten_libero_obs(batch, self.env_preprocessor)
+            batch = self.preprocessor(batch)
             chunk = self.policy.predict_action_chunk(batch)  # (1, chunk, 7), normalized
+            chunk = _policy_action_tensor(chunk)
             chunk = self.postprocessor(chunk.squeeze(0))  # (chunk, 7), env action space
         return chunk.detach().to("cpu", torch.float32).clone()
 
@@ -257,7 +275,7 @@ class SmolVLABase:
             # knowledge/tasks/libero_spatial.md), and the state is already the
             # flat 8-d vector. Only the policy preprocessor applies here.
             batch = self.preprocessor(batch)
-            chunks = self.policy.predict_action_chunk(batch)  # (B, chunk, 7)
+            chunks = _policy_action_tensor(self.policy.predict_action_chunk(batch))  # (B, chunk, 7)
             chunks = self.postprocessor(chunks)
         return chunks.detach().to("cpu", torch.float32).clone()
 

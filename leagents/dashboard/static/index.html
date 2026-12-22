@@ -237,7 +237,10 @@ function renderDetail(d) {
     }).join('<span class="arrow">→</span>');
     return `<div class="cycle"><span class="n">cycle ${c.idx}</span>${stages}
       ${c.decision ? chip(c.decision) : (d.status === "failed" ? chip("failed") : "")}
-      <span class="rate">${ckpt && ckpt.success_rate != null ? "success " + pct(ckpt.success_rate) : ""}</span></div>`;
+      <span class="rate">${ckpt && ckpt.success_rate != null ? "success " + pct(ckpt.success_rate) : ""}${
+        ckpt && ckpt.held_out_success_rate != null
+          ? " · held-out " + esc(ckpt.held_out_suite || "") + " " + pct(ckpt.held_out_success_rate)
+          : ""}</span></div>`;
   }).join("") : '<div class="empty">no cycles yet</div>';
 
   renderChart(rates.map((c) => ({ x: "c" + c.cycle_idx, y: c.success_rate })));

@@ -18,6 +18,7 @@ def test_train_command_finetunes_from_init(constitution, bus, tmp_path):
     assert cmd[0] == "lerobot-train"
     assert "--policy.path=lerobot/smolvla_base" in cmd
     assert "--policy.push_to_hub=false" in cmd  # lerobot >= 0.5 refuses otherwise
+    assert "--trackio.push_to_hub=false" in cmd
     assert "--dataset.repo_id=org/data" in cmd
     assert "--steps=100" in cmd
 
@@ -149,6 +150,19 @@ def test_eval_falls_back_to_per_group(constitution, bus, tmp_path):
         workdir=tmp_path,
     )
     assert report.per_task == {"suite_a": pytest.approx(0.40)}
+
+
+def test_eval_held_out_command_uses_override_suite(constitution, bus, tmp_path):
+    agent = EvalAgent(EvalConfig(task_suite="libero_spatial", n_episodes=4),
+                      constitution, bus, make_eval_runner([0.5]))
+    cmd = agent.build_command(
+        CheckpointRecord(policy_type="smolvla", path="/ckpt", cycle=0),
+        tmp_path / "held",
+        task_suite="libero_object",
+        n_episodes=6,
+    )
+    assert "--env.task=libero_object" in cmd
+    assert "--eval.n_episodes=6" in cmd
 
 
 def test_eval_denied_env(constitution, bus, tmp_path):

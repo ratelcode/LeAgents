@@ -1,36 +1,33 @@
-"""Residual SAC actor/critic over lerobot's transport-free SAC modules (design §1.2, §1.4).
+"""Residual SAC actor/critic over lerobot's transport-free Gaussian actor (0.7+).
 
-Builds, from ``lerobot.policies.sac.modeling_sac`` (verified CVE-safe — imports
-zero ``lerobot.transport``/``lerobot.rl.{actor,learner,*}`` modules):
+lerobot 0.6 moved the critic, temperature, and Bellman update off ``SACPolicy``
+onto the algorithm side, and renamed the policy to ``gaussian_actor``. This
+module rebuilds a single-process residual SAC on top of that actor:
 
-- a **residual actor**: lerobot's ``Policy`` (tanh-squashed Gaussian) over the
-  observation ``[proprio_state(8), a_base(7)]`` — encoder(15→256 latent, LayerNorm)
-  + 2×256 MLP + mean/std heads = the 3-layer/256 residual MLP of PLD/ResFiT. The
-  actor outputs the **raw residual** ``u ∈ (-1,1)^7``; scaling by α and summing
-  with ``a_base`` is composition's job (``ComposedPolicy`` at act time, and
-  ``ResidualSACPolicy._compose`` inside the losses).
+- a **residual actor**: ``GaussianActorPolicy`` over ``[proprio_state(8), a_base(7)]``
 - a **critic ensemble** over the **full executed action** ``Q(s, a_exec)``
-  (LayerNorm CriticHeads, E critics, optional min-over-random-subset targets).
 
-``ResidualSACPolicy`` subclasses ``SACPolicy`` overriding exactly the two spots
-where the parent feeds the actor's own sample into the critic — for a residual,
-the critic must see the *composed* action ``clamp(a_base + α·u, -1, 1)``:
-- ``compute_loss_critic``: the TD target's next-action is composed with the
-  next state's ``a_base`` (stored per transition, design §1.4);
-- ``compute_loss_actor``: Q is evaluated at the composed action.
-The temperature loss and everything else reuse the parent unchanged.
+``ResidualSACPolicy`` subclasses ``GaussianActorPolicy`` and owns the critic /
+temperature that 0.7 keeps on ``SACAlgorithm``. The two loss spots where the
+parent would feed the actor's own sample into the critic instead evaluate the
+composed action ``clamp(a_base + α·u, -1, 1)``.
 
-The 15-d observation vector layout is ``[state(8), a_base(7)]`` — ``a_base`` is
-always the LAST ``action_dim`` entries, which is how ``_compose`` recovers it.
+The 15-d observation vector layout is ``[state(8), a_base(7)]`` — ``a_base``
+is always the LAST ``action_dim`` entries, which is how ``_compose`` recovers it.
+
+CVE-2026-25874: imports ``lerobot.policies.gaussian_actor`` and constants only.
+Never ``lerobot.rl.actor/learner`` or ``lerobot.transport.utils``.
 """
 
 from __future__ import annotations
 
 import torch
+import torch.nn as nn
+import torch.nn.functional as F  # noqa: N812
 
-from lerobot.configs.types import FeatureType, PolicyFeature
-from lerobot.policies.sac.configuration_sac import SACConfig
-from lerobot.policies.sac.modeling_sac import SACPolicy
+from lerobot.configs.types import FeatureType, NormalizationMode, PolicyFeature
+from lerobot.policies.gaussian_actor.configuration_gaussian_actor import GaussianActorConfig
+from lerobot.policies.gaussian_actor.modeling_gaussian_actor import GaussianActorPolicy, MLP
 from lerobot.utils.constants import ACTION, OBS_STATE
 
 from leagents.rl.safety import assert_cve_safe
@@ -43,20 +40,76 @@ def residual_observation(state: torch.Tensor, a_base: torch.Tensor) -> dict[str,
         [torch.atleast_2d(state.float()), torch.atleast_2d(a_base.float())], dim=-1)}
 
 
-class ResidualSACPolicy(SACPolicy):
-    """lerobot ``SACPolicy`` whose actor is a *residual*: the critic (and the
-    TD target) evaluate the composed executed action, not the raw actor sample.
+class _CriticHead(nn.Module):
+    def __init__(self, input_dim: int, hidden_dims: list[int] | None = None):
+        super().__init__()
+        hidden_dims = hidden_dims or [256, 256]
+        self.net = MLP(input_dim=input_dim, hidden_dims=hidden_dims, activate_final=True)
+        self.output_layer = nn.Linear(hidden_dims[-1], 1)
 
-    The replay buffer's ``action`` field must hold the EXECUTED action
-    ``a_exec`` (already composed + clipped at collection time), so the parent's
-    ``q_preds`` path needs no change."""
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.output_layer(self.net(x))
 
-    def __init__(self, config: SACConfig, residual_alpha: float):
+
+class _CriticEnsemble(nn.Module):
+    def __init__(self, encoder, heads: list[_CriticHead]):
+        super().__init__()
+        self.encoder = encoder
+        self.critics = nn.ModuleList(heads)
+
+    def forward(self, observations, actions, observation_features=None) -> torch.Tensor:
+        obs_enc = self.encoder(observations, cache=observation_features)
+        inputs = torch.cat([obs_enc, actions], dim=-1)
+        q_values = [critic(inputs).squeeze(-1) for critic in self.critics]
+        return torch.stack(q_values, dim=0)
+
+
+class ResidualSACPolicy(GaussianActorPolicy):
+    """Gaussian actor whose critic evaluates the composed executed action."""
+
+    def __init__(
+        self,
+        config: GaussianActorConfig,
+        residual_alpha: float,
+        *,
+        num_critics: int = 2,
+        num_subsample_critics: int | None = None,
+        discount: float = 0.99,
+        use_backup_entropy: bool = True,
+        grad_clip_norm: float = 40.0,
+        critic_target_update_weight: float = 0.005,
+        temperature_init: float = 1.0,
+    ):
         super().__init__(config)
         if not 0.0 < residual_alpha <= 1.0:
             raise ValueError(f"residual_alpha={residual_alpha} must be in (0, 1]")
         self.residual_alpha = residual_alpha
         self._action_dim = config.output_features[ACTION].shape[0]
+        self.num_critics = num_critics
+        self.num_subsample_critics = num_subsample_critics
+        self.discount = discount
+        self.use_backup_entropy = use_backup_entropy
+        self.grad_clip_norm = grad_clip_norm
+        self.critic_target_update_weight = critic_target_update_weight
+        self.target_entropy = -float(self._action_dim)
+
+        encoder = self.encoder_critic
+        heads = [
+            _CriticHead(encoder.output_dim + self._action_dim)
+            for _ in range(num_critics)
+        ]
+        target_heads = [
+            _CriticHead(encoder.output_dim + self._action_dim)
+            for _ in range(num_critics)
+        ]
+        self.critic_ensemble = _CriticEnsemble(encoder, heads)
+        self.critic_target = _CriticEnsemble(encoder, target_heads)
+        self.critic_target.load_state_dict(self.critic_ensemble.state_dict())
+        self.log_alpha = nn.Parameter(torch.tensor([float(temperature_init)]).log())
+
+    @property
+    def temperature(self) -> float:
+        return float(self.log_alpha.exp().item())
 
     def base_action_from_obs(self, observations: dict[str, torch.Tensor]) -> torch.Tensor:
         """Recover ``a_base`` from the observation vector (the last action_dim dims)."""
@@ -68,10 +121,9 @@ class ResidualSACPolicy(SACPolicy):
         a_base = self.base_action_from_obs(observations)
         return torch.clamp(a_base + self.residual_alpha * residual, -1.0, 1.0)
 
-    # -- the two overridden loss computations -------------------------------
-    # Copied from lerobot 0.5.1 modeling_sac.SACPolicy and modified ONLY where
-    # the actor's sample enters the critic (composition). Discrete-critic
-    # branches dropped: the residual is continuous over all 7 dims (design §2.1).
+    def critic_forward(self, observations, actions, use_target=False, observation_features=None):
+        critics = self.critic_target if use_target else self.critic_ensemble
+        return critics(observations, actions, observation_features)
 
     def compute_loss_critic(
         self,
@@ -84,36 +136,25 @@ class ResidualSACPolicy(SACPolicy):
         next_observation_features: torch.Tensor | None = None,
     ) -> torch.Tensor:
         import einops
-        import torch.nn.functional as F  # noqa: N812
 
         with torch.no_grad():
             next_residual, next_log_probs, _ = self.actor(next_observations, next_observation_features)
-            # RESIDUAL: the target policy's executed action composes the
-            # residual with the NEXT state's base action (stored in next_obs).
             next_action_exec = self._compose(next_observations, next_residual)
-
             q_targets = self.critic_forward(
                 observations=next_observations,
                 actions=next_action_exec,
                 use_target=True,
                 observation_features=next_observation_features,
             )
-
-            # min-over-random-subset (REDQ/RLPD) if configured
-            if self.config.num_subsample_critics is not None:
-                indices = torch.randperm(self.config.num_critics)
-                indices = indices[: self.config.num_subsample_critics]
+            if self.num_subsample_critics is not None:
+                indices = torch.randperm(self.num_critics)
+                indices = indices[: self.num_subsample_critics]
                 q_targets = q_targets[indices]
-
             min_q, _ = q_targets.min(dim=0)
-            if self.config.use_backup_entropy:
-                min_q = min_q - (self.temperature * next_log_probs)
+            if self.use_backup_entropy:
+                min_q = min_q - (self.log_alpha.exp() * next_log_probs)
+            td_target = rewards + (1 - done) * self.discount * min_q
 
-            # ``done`` here is "true terminal" (success) — time-limit truncated
-            # transitions are stored with done=0 so they DO bootstrap (§2.2).
-            td_target = rewards + (1 - done) * self.config.discount * min_q
-
-        # actions from the buffer are the executed a_exec — no composition needed
         q_preds = self.critic_forward(
             observations=observations,
             actions=actions,
@@ -132,9 +173,7 @@ class ResidualSACPolicy(SACPolicy):
         observation_features: torch.Tensor | None = None,
     ) -> torch.Tensor:
         residual_pi, log_probs, _ = self.actor(observations, observation_features)
-        # RESIDUAL: Q is evaluated at the composed executed action.
         actions_pi = self._compose(observations, residual_pi)
-
         q_preds = self.critic_forward(
             observations=observations,
             actions=actions_pi,
@@ -142,8 +181,45 @@ class ResidualSACPolicy(SACPolicy):
             observation_features=observation_features,
         )
         min_q_preds = q_preds.min(dim=0)[0]
-        actor_loss = ((self.temperature * log_probs) - min_q_preds).mean()
+        actor_loss = ((self.log_alpha.exp() * log_probs) - min_q_preds).mean()
         return actor_loss
+
+    def compute_loss_temperature(self, observations, observation_features=None) -> torch.Tensor:
+        with torch.no_grad():
+            _, log_probs, _ = self.actor(observations, observation_features)
+        return (-self.log_alpha.exp() * (log_probs + self.target_entropy)).mean()
+
+    def update_target_networks(self) -> None:
+        weight = self.critic_target_update_weight
+        for target_p, p in zip(
+            self.critic_target.parameters(), self.critic_ensemble.parameters(), strict=True
+        ):
+            target_p.data.copy_(p.data * weight + target_p.data * (1.0 - weight))
+
+    def forward(self, batch, model: str = "actor"):  # type: ignore[override]
+        observations = batch["state"]
+        observation_features = batch.get("observation_feature")
+        next_observation_features = batch.get("next_observation_feature")
+        if model == "critic":
+            loss = self.compute_loss_critic(
+                observations,
+                batch[ACTION],
+                batch["reward"],
+                batch["next_state"],
+                batch["done"],
+                observation_features,
+                next_observation_features,
+            )
+            return {"loss_critic": loss}
+        if model == "actor":
+            return {"loss_actor": self.compute_loss_actor(observations, observation_features)}
+        if model == "temperature":
+            return {
+                "loss_temperature": self.compute_loss_temperature(
+                    observations, observation_features
+                )
+            }
+        raise ValueError(f"unknown SAC forward model {model!r}")
 
 
 def build_residual_sac(
@@ -168,26 +244,36 @@ def build_residual_sac(
     stochastic residuals are moderate noise around the base action.
     """
     assert_cve_safe()
-    config = SACConfig(
+    config = GaussianActorConfig(
         input_features={OBS_STATE: PolicyFeature(type=FeatureType.STATE, shape=(state_dim + action_dim,))},
         output_features={ACTION: PolicyFeature(type=FeatureType.ACTION, shape=(action_dim,))},
         device=device,
         storage_device="cpu",
+        num_discrete_actions=None,
+        dataset_stats=None,
+        normalization_mapping={
+            "VISUAL": NormalizationMode.IDENTITY,
+            "STATE": NormalizationMode.IDENTITY,
+            "ENV": NormalizationMode.IDENTITY,
+            "ACTION": NormalizationMode.IDENTITY,
+        },
+    )
+    policy = ResidualSACPolicy(
+        config,
+        residual_alpha=residual_alpha,
         num_critics=num_critics,
         num_subsample_critics=num_subsample_critics,
         discount=discount,
         grad_clip_norm=grad_clip_norm,
-        num_discrete_actions=None,  # continuous residual over all 7 dims (v1, §2.1)
-        use_torch_compile=False,  # short runs; compile warmup would dominate
-        dataset_stats=None,  # SACPolicy applies no normalization internally (0.5.1)
     )
-    policy = ResidualSACPolicy(config, residual_alpha=residual_alpha)
     with torch.no_grad():
         policy.actor.mean_layer.weight.mul_(residual_init_gain)
         policy.actor.mean_layer.bias.mul_(residual_init_gain)
         policy.actor.std_layer.weight.mul_(residual_init_gain)
         policy.actor.std_layer.bias.fill_(init_log_std)
     policy.to(device)
+    policy.critic_ensemble.to(device)
+    policy.critic_target.to(device)
     return policy
 
 

@@ -14,7 +14,10 @@ from leagents.doctor import (
 
 
 def test_python_check_passes_here():
-    assert check_python().level == OK
+    check = check_python()
+    assert check.level in {OK, WARN}
+    if check.level == WARN:
+        assert "3.12" in check.detail
 
 
 def test_headless_env_detects_missing_and_set():

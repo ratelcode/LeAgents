@@ -14,10 +14,11 @@ from leagents.rl.safety import (
 
 def test_forbidden_loaded_matches_module_and_submodules_only():
     mods = [
-        "lerobot.policies.sac.modeling_sac",  # allowed (transport-free math)
+        "lerobot.policies.gaussian_actor.modeling_gaussian_actor",  # allowed
         "lerobot.rl.buffer",                  # allowed
-        "lerobot.transport",                  # denied (exact)
-        "lerobot.transport.utils",            # denied (submodule)
+        "lerobot.transport",                  # 0.7 zenoh namespace, allowed
+        "lerobot.transport.utils",            # denied (pickle helpers)
+        "lerobot.transport.services_pb2_grpc",
         "lerobot.rl.learner",                 # denied
         "lerobot.rl.learner_service",         # denied (distinct from learner)
         "lerobot.rl.actor",                   # denied
@@ -27,7 +28,7 @@ def test_forbidden_loaded_matches_module_and_submodules_only():
         "lerobot.rl.actor",
         "lerobot.rl.learner",
         "lerobot.rl.learner_service",
-        "lerobot.transport",
+        "lerobot.transport.services_pb2_grpc",
         "lerobot.transport.utils",
     ]
 
@@ -35,7 +36,7 @@ def test_forbidden_loaded_matches_module_and_submodules_only():
 def test_assert_cve_safe_raises_only_on_forbidden():
     with pytest.raises(CveSafetyError):
         assert_cve_safe(["lerobot.rl.actor"])
-    assert_cve_safe(["lerobot.policies.sac", "lerobot.rl.buffer", "numpy"])  # no raise
+    assert_cve_safe(["lerobot.policies.gaussian_actor", "lerobot.rl.buffer", "numpy"])  # no raise
 
 
 def test_importing_leagents_rl_pulls_in_no_cve_module():
@@ -69,4 +70,4 @@ def test_constitution_forbidden_imports_covers_safety_and_flags_loaded():
     assert set(FORBIDDEN_MODULE_PREFIXES) <= set(listed)
     denied = c.check_imports(["lerobot.transport.utils"])
     assert not denied.allowed and denied.rule == "forbidden_imports"
-    assert c.check_imports(["lerobot.policies.sac", "numpy"]).allowed
+    assert c.check_imports(["lerobot.policies.gaussian_actor", "numpy"]).allowed

@@ -2,7 +2,7 @@
 # using --dataset.episodes to pull only a few episodes' shards instead of the
 # full dataset. Checks plumbing, not skill.
 # NOTE: --dataset.streaming=true does NOT work with action-chunking policies
-# (SmolVLA/ACT/pi0) on lerobot 0.5.1 — the streaming loader can't serve
+# (SmolVLA/ACT/pi0) on older lerobot — the streaming loader can't serve
 # delta-timestamp action windows and yields empty batches (DESIGN.md §3.3).
 run_name: smoke-libero
 workdir: runs
