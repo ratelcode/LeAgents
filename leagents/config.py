@@ -8,6 +8,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
+from leagents.rl.config import ResidualRLConfig
+
 
 class PolicyRung(BaseModel):
     """One rung of the policy escalation ladder (DESIGN.md §3.3).
@@ -24,6 +26,7 @@ class PolicyRung(BaseModel):
 class BudgetConfig(BaseModel):
     max_cycles: int = 3
     max_gpu_hours: float = 24.0
+    job_timeout_s: float = 172800.0  # 48 h; 0 disables the subprocess timeout
 
 
 class ThresholdConfig(BaseModel):
@@ -33,6 +36,10 @@ class ThresholdConfig(BaseModel):
     regression_delta: float = 0.05
     plateau_epsilon: float = 0.01
     plateau_cycles: int = 2
+    # When true, a promote also needs the success-rate delta to clear a
+    # two-proportion z-test at 95% using eval.n_episodes as the sample size.
+    require_significant_delta: bool = False
+    min_eval_episodes: int = 0  # 0 disables; otherwise iterate if n is smaller
     # A plateau only escalates the policy ladder if the baseline already
     # clears this floor. A near-zero plateau means the policy hasn't learned
     # anything yet (under-training / too little data) — a bigger model is
@@ -86,12 +93,20 @@ class ImproveConfig(BaseModel):
 
     enabled: bool = False
     episodes: int = 20  # successful episodes to keep per promotion
-    # Extra fine-tuning steps on the accumulated rollout mix at the start of
-    # each later cycle (DexFlyWheel step 5). 0 disables the adaptation stage.
-    adapt_steps: int = 0
     device: str = "cuda"
-    task_text: str | None = None  # language instruction stored per frame
+    task_text: str | None = None  # override the per-task language instruction
     extra_args: list[str] = Field(default_factory=list)
+    # Blend the harvested mix into the NEXT cycle's main training dataset
+    # (DexFlyWheel step 5). Off falls back to seed-only training.
+    cotrain: bool = True
+    # Phase 2: residual RL before the harvest (design docs/DESIGN_phase2_residual_rl.md).
+    residual_rl: ResidualRLConfig = Field(default_factory=ResidualRLConfig)
+
+
+class ApprovalConfig(BaseModel):
+    """Human gates (DESIGN.md §2). Off by default so sim loops stay autonomous."""
+
+    promote: bool = False
 
 
 class CurationConfig(BaseModel):
@@ -136,6 +151,7 @@ class LoopConfig(BaseModel):
     train: TrainConfig = Field(default_factory=TrainConfig)
     eval: EvalConfig = Field(default_factory=EvalConfig)
     constitution: Path = Path("configs/constitution.yaml")
+    approval: ApprovalConfig = Field(default_factory=ApprovalConfig)
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "LoopConfig":

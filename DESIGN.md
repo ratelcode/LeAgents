@@ -172,7 +172,7 @@ The research pass produced *no verified claims* comparing Claude Agent SDK / Lan
 
 ## 5. Dashboard & observability  **[flow view v1 implemented July 2026; embeds still recommendations]**
 
-*Status: the flow view ships as FastAPI + one static page with no build step (`leagents dash`, `leagents/dashboard/`) — runs → cycles → decisions live via polling, per-cycle eval chart, event log, knowledge browser. The API is the stable surface; a React shell and the Rerun/WandB/OTel embeds below remain planned.*
+*Status: the flow view ships as FastAPI + one static page (`leagents dash`). It polls runs, cycles, decisions, the eval chart, train-loss curves parsed from `train.log`, per-task scores, WandB/Trackio links and Rerun `.rrd` files found in the run directory, the event log, and knowledge pages. `LEAGENTS_OTEL_ENDPOINT` exports each event as an OTLP/HTTP span. A React shell and live WandB/Rerun embeds remain optional.*
 
 One pane, four views, backed by an event bus (every agent emits structured events to the job store; dashboard reads it):
 

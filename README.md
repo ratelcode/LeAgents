@@ -6,16 +6,16 @@ Agentic orchestration for the [LeRobot](https://github.com/huggingface/lerobot) 
 
 Architecture, research grounding (verified 2023–2026 papers), and roadmap: **[DESIGN.md](DESIGN.md)**.
 
-## Status — v0.0.5
+## Status — v0.0.6
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** | Sim-only loop on LIBERO: seed dataset → SmolVLA fine-tune → `lerobot-eval` gate → promote/iterate/escalate/rollback | ✅ done — a successful autonomous run climbed **63% → 69% → 72%** on LIBERO spatial (see below); PushT/LIBERO smoke configs included |
-| **M1** | DexFlyWheel-style self-improvement, RoboGene-style task curation, policy escalation, OKF knowledge layer (Karpathy-wiki-style, DESIGN.md §3.6) + provider-agnostic LLM proposer | 🚧 knowledge layer + LLM adapter landed; success-filtered rollout harvest → accumulating mix validated end-to-end in a real run |
-| **M2** | Flow dashboard (Rerun episode replay, WandB curves, OTel agent traces) | 🚧 flow view v1 landed: runs → cycles → decisions live, eval chart, event log, knowledge browser (`leagents dash`) |
+| **M1** | DexFlyWheel-style self-improvement, RoboGene-style task curation, policy escalation, OKF knowledge layer (Karpathy-wiki-style, DESIGN.md §3.6) + provider-agnostic LLM proposer | 🚧 harvest/mix co-training and residual-RL (inner gate) wired into the improve stage; residual stays off unless `improve.residual_rl.enabled` |
+| **M2** | Flow dashboard (Rerun episode replay, WandB curves, OTel agent traces) | 🚧 flow view plus local loss curves, per-task scores, WandB/Trackio links and `.rrd` downloads parsed from run artifacts. Set `LEAGENTS_OTEL_ENDPOINT` to export spans |
 | M3 | Real robot: teleop collection, HIL-SERL adapter (requires lerobot ≥ 0.6.0, see CVE note in DESIGN.md §6) | planned |
 
-What works today: the full loop state machine with budgets, the constitution gate, SQLite job store, JSONL event log, subprocess wrappers for `lerobot-train` / `lerobot-eval`, the OKF knowledge layer (`knowledge/` pages with provenance, updated every cycle, linted), the DexFlyWheel data path (success-filtered rollout harvesting → accumulated mix → adaptation training), and a provider-agnostic LLM adapter (`llm: gemini:*|anthropic:*|openai:*[@base_url]`, or none at all — every flow has a deterministic fallback). All covered by tests that run without a GPU or lerobot installed.
+What works today: the full loop state machine with budgets, the constitution gate, SQLite job store, JSONL event log, subprocess wrappers for `lerobot-train` / `lerobot-eval`, the OKF knowledge layer (`knowledge/` pages with provenance, updated every cycle, linted at run end), the DexFlyWheel data path (success-filtered harvest → seed-compatible mix → co-training on the next cycle), optional residual RL before harvest, resume/approve CLI, and a provider-agnostic LLM adapter (`llm: gemini:*|anthropic:*|openai:*[@base_url]`, or none at all — every flow has a deterministic fallback). All covered by tests that run without a GPU or lerobot installed.
 
 ## A successful autonomous run — the data-growth flywheel (2026-07-05)
 
@@ -24,10 +24,10 @@ Once the data bug below was fixed, one M0 run on a single RTX 5070 Ti (16 GB) cl
 | Cycle | Data | LIBERO spatial success | Decision |
 |---|---|---|---|
 | 0 | 200 episodes (20/task) | **63%** | promote (baseline) |
-| 1 | 320 | **69%** | promote — the hardest task (bowl-on-cookie-box) rose most, 20% → 50% |
-| 2 | 500 (~50/task) | **72%** | iterate — +3% is real but below `promote_delta`; the 69% checkpoint stays blessed |
+| 1 | 320 | **69%** | promote — the hardest task ("black bowl on the ramekin", task_id 5) rose most, 20% → 50% |
+| 2 | 432 (~43/task — every spatial episode the dataset has) | **72%** | iterate — +3% is real but below `promote_delta`; the 69% checkpoint stays blessed |
 
-More data lifted the number, with the expected diminishing return (+6, then +3). Each promotion also **harvested success-filtered rollouts** from the freshly-blessed policy and merged them into a growing "self-play" mix (20 → 40 episodes) — the DexFlyWheel data path, running end-to-end without a human in the loop. (Adaptation *training* on that mix is held back after an over-adaptation regression — see the note in `configs/m0_libero_scale.yaml` — so this run measures the pure data-growth signal.)
+More data lifted the number, with the expected diminishing return (+6, then +3). Cycle 2 drained the well: the seed dataset holds 432 libero_spatial episodes in total (the config asked for 500; the task-filtered selector capped at what exists), so from here the loop's remaining levers are self-generated data, policy escalation, and RL — which is exactly what M1 is for. Each promotion also **harvested success-filtered rollouts** from the freshly-blessed policy and merged them into a growing "self-play" mix (20 → 40 episodes) — the DexFlyWheel data path, running end-to-end without a human in the loop. (Adaptation *training* on that mix is held back after an over-adaptation regression — see the note in `configs/m0_libero_scale.yaml` — so this run measures the pure data-growth signal.)
 
 The decision function did its job in both directions: it promoted the genuine gains and, in an earlier run where an aggressive adaptation stage overfit and dropped success to 20%, it **rolled back and protected the 63% baseline** rather than accepting the regression.
 
@@ -53,8 +53,8 @@ This run validated the *loop* — budgets held, weights carried over, and the de
 pip install -e ".[dev]"
 pytest
 
-# instant demo — installs a bundled real 3-cycle run (events, decisions,
-# eval videos, knowledge pages) so the dashboard is never empty. No GPU.
+# instant demo — installs the bundled 2026-07-04 0% failure run (events,
+# decisions, eval videos, knowledge pages) so the dashboard is never empty. No GPU.
 leagents demo
 
 # dry run — no GPU, no lerobot; synthetic eval scores exercise the decision logic
@@ -66,6 +66,8 @@ leagents run -c configs/m0_libero.yaml
 
 # inspect runs, cycles, decisions, blessed checkpoints
 leagents status
+leagents resume -c configs/m0_libero.yaml --run-id <id>
+leagents approve --run-id <id>   # only when approval.promote is true
 
 # flow dashboard — runs, cycle pipeline, decisions, eval chart, events, knowledge
 pip install -e ".[dash]"
@@ -107,9 +109,12 @@ Control flow is deterministic Python persisted to SQLite — LLM agents (task pr
 ```
 leagents/
 ├── orchestrator/   # loop controller, decision logic, constitution gate, proposer
-├── agents/         # data / train / eval / improve agents (LeRobot CLI wrappers)
+├── agents/         # data / train / eval / improve / knowledge agents
+├── rl/             # residual SAC (Phase 2), CVE-safe single process
+├── llm/            # provider-agnostic LLM adapter
+├── dashboard/      # flow dashboard (FastAPI + static page)
 ├── contracts/      # typed records: DatasetRef, CheckpointRecord, EvalReport
-├── events/         # JSONL event bus (dashboard reads this in M2)
+├── events/         # JSONL event bus
 └── store/          # SQLite job store (runs, cycles, checkpoints)
 configs/            # m0_libero.yaml, constitution.yaml
 tests/              # loop e2e with fake runners — no GPU needed

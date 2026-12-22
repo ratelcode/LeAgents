@@ -44,9 +44,27 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 class JobStore:
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(db_path)
+        self._conn = sqlite3.connect(db_path, timeout=30.0)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(_SCHEMA)
+        self._ensure_columns()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> "JobStore":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _ensure_columns(self) -> None:
+        cols = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)")}
+        if "pending_checkpoint_id" not in cols:
+            self._conn.execute("ALTER TABLE runs ADD COLUMN pending_checkpoint_id INTEGER")
+            self._conn.commit()
 
     # -- runs ------------------------------------------------------------
     def create_run(self, run_id: str, config_json: str) -> None:
@@ -67,11 +85,23 @@ class JobStore:
         rows = self._conn.execute("SELECT * FROM runs ORDER BY created_at").fetchall()
         return [dict(r) for r in rows]
 
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_pending_checkpoint(self, run_id: str, checkpoint_id: int | None) -> None:
+        with self._conn:
+            self._conn.execute(
+                "UPDATE runs SET pending_checkpoint_id = ? WHERE id = ?",
+                (checkpoint_id, run_id),
+            )
+
     # -- cycles ----------------------------------------------------------
     def start_cycle(self, run_id: str, idx: int) -> None:
         with self._conn:
             self._conn.execute(
-                "INSERT INTO cycles (run_id, idx, stage, started_at) VALUES (?, ?, 'collect', ?)",
+                "INSERT OR REPLACE INTO cycles (run_id, idx, stage, decision, started_at, finished_at) "
+                "VALUES (?, ?, 'collect', NULL, ?, NULL)",
                 (run_id, idx, time.time()),
             )
 

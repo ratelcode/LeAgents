@@ -82,13 +82,17 @@
   .rate { margin-left: auto; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   /* chart */
   #chart-wrap { position: relative; }
-  #tooltip {
+  #tooltip, .tooltip {
     position: absolute; display: none; pointer-events: none; z-index: 2;
     background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
     padding: 6px 9px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15);
     white-space: nowrap;
   }
-  #tooltip .v { font-weight: 650; font-variant-numeric: tabular-nums; }
+  #tooltip .v, .tooltip .v { font-weight: 650; font-variant-numeric: tabular-nums; }
+  #loss-wrap { position: relative; }
+  table.tasks { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.tasks th, table.tasks td { text-align: left; padding: 4px 0; border-bottom: 1px solid var(--grid); font-size: 12.5px; }
+  table.tasks th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
   svg text { font-family: inherit; }
   /* events */
   #events {
@@ -113,6 +117,13 @@
   #kn-body { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; color: var(--ink-2); max-height: 300px; overflow-y: auto; }
   .empty { color: var(--muted); font-size: 12.5px; }
   .col { display: flex; flex-direction: column; gap: 16px; }
+  .approve-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .approve-row button {
+    font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer;
+  }
+  .approve-row button.ok { border-color: var(--good); }
+  .approve-row button.no { border-color: var(--critical); }
 </style>
 </head>
 <body>
@@ -125,10 +136,23 @@
   <div class="panel"><h2>Runs</h2><div id="runs"><div class="empty">no runs yet</div></div></div>
   <div class="col">
     <div class="tiles" id="tiles"></div>
+    <div class="panel" id="approval-panel" hidden>
+      <h2>Pending approval</h2>
+      <div class="approve-row">
+        <span id="approval-text" class="empty"></span>
+        <button class="ok" id="approve-btn" type="button">Approve promotion</button>
+        <button class="no" id="reject-btn" type="button">Reject</button>
+      </div>
+    </div>
     <div class="panel"><h2>Cycles</h2><div id="cycles"><div class="empty">select a run</div></div></div>
     <div class="panel"><h2>Eval success rate by cycle</h2>
       <div id="chart-wrap"><div id="tooltip"></div><div id="chart"><div class="empty">no eval data yet</div></div></div>
     </div>
+    <div class="panel"><h2>Train loss</h2>
+      <div id="loss-wrap"><div id="loss-tooltip" class="tooltip"></div><div id="loss-chart"><div class="empty">no train metrics yet</div></div></div>
+    </div>
+    <div class="panel"><h2>Per-task success</h2><div id="per-task"><div class="empty">no per-task scores yet</div></div></div>
+    <div class="panel"><h2>External runs</h2><div id="observe"><div class="empty">no WandB, Trackio, or Rerun recordings</div></div></div>
     <div class="panel"><h2>Eval rollouts</h2><div id="videos"><div class="empty">no rollout videos yet</div></div></div>
     <div class="panel"><h2>Events</h2><div id="events"></div></div>
     <div class="panel"><h2>Knowledge</h2><div id="kn-list"></div><div id="kn-body" class="empty">no pages yet</div></div>
@@ -150,8 +174,17 @@ let selected = null, eventsCursor = 0, knSelected = null, knPages = [], lastVide
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const pct = (x) => (x * 100).toFixed(1) + "%";
+const TOKEN = new URLSearchParams(location.search).get("token");
 
-async function j(url) { const r = await fetch(url); return r.ok ? r.json() : null; }
+function withToken(url) {
+  if (!TOKEN) return url;
+  return url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN);
+}
+
+async function j(url, opts) {
+  const r = await fetch(withToken(url), opts);
+  return r.ok ? r.json() : null;
+}
 
 function chip(decision) {
   const d = DECISION[decision] || DECISION.iterate;
@@ -172,13 +205,28 @@ function renderRuns(runs) {
 function renderDetail(d) {
   const rates = d.checkpoints.filter((c) => c.success_rate != null);
   const baseline = d.blessed && rates.find((c) => c.id === d.blessed.id);
+  const gpuBudget = d.config?.budgets?.max_gpu_hours;
   $("tiles").innerHTML = [
     ["cycles", `${d.cycles.length}<small> / ${d.config?.budgets?.max_cycles ?? "?"}</small>`],
-    ["gpu time", `${(d.gpu_seconds / 3600).toFixed(2)}<small> h</small>`],
+    ["gpu time", `${(d.gpu_seconds / 3600).toFixed(2)}<small> / ${gpuBudget ?? "?"} h</small>`],
     ["baseline success", baseline ? pct(baseline.success_rate) : "—"],
     ["blessed policy", d.blessed ? esc(d.blessed.policy_type) : "—"],
     ["status", esc(d.status)],
   ].map(([l, v]) => `<div class="tile"><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
+
+  const pending = d.pending_checkpoint_id;
+  $("approval-panel").hidden = !pending;
+  if (pending) {
+    $("approval-text").textContent = `checkpoint ${pending} is waiting for a human promote decision`;
+    $("approve-btn").onclick = async () => {
+      await j(`/api/runs/${encodeURIComponent(d.id)}/approve`, { method: "POST" });
+      refresh();
+    };
+    $("reject-btn").onclick = async () => {
+      await j(`/api/runs/${encodeURIComponent(d.id)}/reject`, { method: "POST" });
+      refresh();
+    };
+  }
 
   $("cycles").innerHTML = d.cycles.length ? d.cycles.map((c) => {
     const ckpt = d.checkpoints.find((k) => k.cycle_idx === c.idx);
@@ -193,6 +241,45 @@ function renderDetail(d) {
   }).join("") : '<div class="empty">no cycles yet</div>';
 
   renderChart(rates.map((c) => ({ x: "c" + c.cycle_idx, y: c.success_rate })));
+  renderPerTask(d.checkpoints);
+}
+
+function renderPerTask(checkpoints) {
+  const latest = [...checkpoints].reverse().find((c) => (c.per_task || []).length);
+  if (!latest) { $("per-task").innerHTML = '<div class="empty">no per-task scores yet</div>'; return; }
+  const rows = latest.per_task.slice().sort((a, b) => a.success_rate - b.success_rate);
+  $("per-task").innerHTML = `<table class="tasks"><thead><tr><th>task</th><th>cycle ${latest.cycle_idx}</th></tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${esc(r.task)}</td><td>${pct(r.success_rate)}</td></tr>`).join("") +
+    "</tbody></table>";
+}
+
+function renderLoss(series) {
+  const points = series.flatMap((s) => s.points.map((p) => ({ ...p, cycle: s.cycle })));
+  if (!points.length) { $("loss-chart").innerHTML = '<div class="empty">no train metrics yet</div>'; return; }
+  const W = 720, H = 180;
+  const padL = 44, padB = 24, padT = 12, plotW = W - padL - 8, plotH = H - padT - padB;
+  const maxX = Math.max(...points.map((p) => p.step), 1);
+  const maxY = Math.max(...points.map((p) => p.loss), 0.01);
+  const colors = ["var(--series-1)", "var(--warning)", "var(--good)", "var(--serious)"];
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="Train loss by step">`;
+  for (const f of [0, 0.5, 1]) {
+    const y = padT + plotH - f * plotH;
+    svg += `<line x1="${padL}" x2="${W - 8}" y1="${y}" y2="${y}" stroke="var(--grid)" stroke-width="1"/>` +
+           `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${(f * maxY).toFixed(3)}</text>`;
+  }
+  for (const s of series) {
+    if (!s.points.length) continue;
+    const d = s.points.map((p, i) => {
+      const x = padL + (p.step / maxX) * plotW;
+      const y = padT + plotH - (p.loss / maxY) * plotH;
+      return `${i ? "L" : "M"}${x},${y}`;
+    }).join(" ");
+    svg += `<path d="${d}" fill="none" stroke="${colors[s.cycle % colors.length]}" stroke-width="1.8"/>`;
+  }
+  svg += `<line x1="${padL}" x2="${W - 8}" y1="${padT + plotH}" y2="${padT + plotH}" stroke="var(--baseline)" stroke-width="1"/>`;
+  svg += `<text x="${padL}" y="${H - 8}" font-size="11" fill="var(--muted)">0</text>`;
+  svg += `<text x="${W - 8}" y="${H - 8}" text-anchor="end" font-size="11" fill="var(--muted)">${Math.round(maxX)}</text></svg>`;
+  $("loss-chart").innerHTML = svg;
 }
 
 // Single-series bar chart (series-1). Thin bars, 4px rounded top anchored to
@@ -241,6 +328,17 @@ function renderChart(data) {
   }
 }
 
+function renderObserve(data, runId) {
+  const links = (data.remote_runs || []).map((url) =>
+    `<div><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>`);
+  const files = (data.recordings || []).map((path) => {
+    const href = withToken(`/api/recording?run_id=${encodeURIComponent(runId)}&path=${encodeURIComponent(path)}`);
+    return `<div><a href="${href}">${esc(path.split("/").pop())}</a></div>`;
+  });
+  const rows = links.concat(files);
+  $("observe").innerHTML = rows.length ? rows.join("") : '<div class="empty">no WandB, Trackio, or Rerun recordings</div>';
+}
+
 function renderVideos(groups) {
   // only touch the DOM when the list changes — re-rendering reloads <video>s
   const key = JSON.stringify(groups);
@@ -252,7 +350,7 @@ function renderVideos(groups) {
     <div class="vid-label">cycle ${g.cycle}</div>
     <div class="vid-row">${g.videos.map((v) => `
       <figure class="vid">
-        <video src="/api/video?path=${encodeURIComponent(v)}" controls preload="metadata"></video>
+        <video src="${withToken("/api/video?path=" + encodeURIComponent(v))}" controls preload="metadata"></video>
         <figcaption>${esc(v.split("/").pop())}</figcaption>
       </figure>`).join("")}
     </div>`).join("");
@@ -290,6 +388,8 @@ async function refresh() {
     const ev = await j(`/api/runs/${encodeURIComponent(selected)}/events?after=${eventsCursor}`);
     if (ev) { renderEvents(ev.events); eventsCursor = ev.next; }
     renderVideos((await j(`/api/runs/${encodeURIComponent(selected)}/videos`)) || []);
+    renderLoss((await j(`/api/runs/${encodeURIComponent(selected)}/curves`)) || []);
+    renderObserve((await j(`/api/runs/${encodeURIComponent(selected)}/observe`)) || {}, selected);
   }
   renderKnowledge((await j("/api/knowledge")) || []);
   $("clock").textContent = "updated " + new Date().toLocaleTimeString();

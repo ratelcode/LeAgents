@@ -34,3 +34,4 @@ jobs:
         run: |
           docker run --rm leagents:ci pytest -q
           docker run --rm leagents:ci leagents run -c configs/smoke_pusht.yaml --dry-run
+          docker run --rm leagents:ci leagents run -c configs/m0_libero.yaml --dry-run
