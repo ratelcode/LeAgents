@@ -99,6 +99,10 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
                         **{k: v for k, v in ckpt.items() if k != "eval_json"},
                         "success_rate": eval_data.get("success_rate") if eval_data else None,
                         "per_task": per_task_rows(eval_data),
+                        "held_out_suite": eval_data.get("held_out_suite") if eval_data else None,
+                        "held_out_success_rate": (
+                            eval_data.get("held_out_success_rate") if eval_data else None
+                        ),
                     }
                 )
             return {

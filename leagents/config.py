@@ -81,6 +81,11 @@ class EvalConfig(BaseModel):
     n_episodes: int = 10
     batch_size: int = 10  # parallel eval envs; effective value is capped at n_episodes
     extra_args: list[str] = Field(default_factory=list)
+    # Optional second sim suite scored after the primary gate. The loop
+    # decision still uses task_suite only — held-out success is reported,
+    # never used to promote (DESIGN.md §6 sim honesty / M3-sim).
+    held_out_suite: str | None = None
+    held_out_n_episodes: int | None = None
 
 
 class ImproveConfig(BaseModel):

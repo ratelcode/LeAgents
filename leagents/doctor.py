@@ -39,8 +39,11 @@ def _has_module(name: str) -> bool:
 
 def check_python() -> Check:
     version = f"{sys.version_info.major}.{sys.version_info.minor}"
-    if sys.version_info >= (3, 10):
+    if sys.version_info >= (3, 12):
         return Check("python", OK, f"{version}")
+    if sys.version_info >= (3, 10):
+        return Check("python", WARN, f"{version} — loop tests run; lerobot 0.7 needs >= 3.12",
+                     "install Python >= 3.12 for real lerobot runs")
     return Check("python", FAIL, f"{version} < 3.10", "install Python >= 3.10")
 
 
@@ -64,10 +67,11 @@ def check_lerobot() -> Check:
     import lerobot
 
     version = getattr(lerobot, "__version__", "?")
-    if version.startswith(("0.4.", "0.5.")):
-        return Check("lerobot", OK,
-                     f"{version} — keep the async-inference path disabled "
-                     "(CVE-2026-25874, fixed in >= 0.6.0; the constitution denies it)")
+    if version.startswith("0.7."):
+        return Check("lerobot", OK, version)
+    if version.startswith(("0.4.", "0.5.", "0.6.")):
+        return Check("lerobot", WARN, f"{version} — this tree targets 0.7.1",
+                     'pip install "leagents[lerobot]"')
     return Check("lerobot", OK, version)
 
 

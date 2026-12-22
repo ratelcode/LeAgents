@@ -20,9 +20,9 @@ platforms = ["linux-64"]
 [dependencies]
 python = "3.12.*"
 pip = "*"
-# lerobot 0.5.x caps these; align the conda solve so the pypi solve succeeds
-packaging = "<26"
-setuptools = "<81"
+# Keep the conda/pypi solve aligned with the pinned lerobot extras.
+packaging = "*"
+setuptools = "*"
 # EGL/OpenGL headers + vendor-neutral libs for egl-probe and headless MuJoCo
 libegl-devel = "*"
 libopengl-devel = "*"
@@ -42,7 +42,7 @@ leagents = { path = ".", editable = true, extras = ["dev", "dash"] }
 evdev = "*"
 
 [feature.lerobot.pypi-dependencies]
-lerobot = { version = ">=0.5,<0.6", extras = ["smolvla", "libero"] }
+lerobot = { version = "==0.7.1", extras = ["training", "smolvla", "libero"] }
 
 [feature.lerobot.activation.env]
 MUJOCO_GL = "egl"

@@ -17,7 +17,7 @@ P2.0 (this module, no GPU / no lerobot needed, fully unit-tested):
 
 P2.1 (need lerobot; GPU for real runs — import these modules directly):
 - ``sac_wrappers`` — residual actor + LayerNorm critic ensemble over
-  ``Q(s, a_exec)``, reusing ``lerobot.policies.sac`` (transport-free).
+  ``Q(s, a_exec)``, reusing ``lerobot.policies.gaussian_actor`` (transport-free).
 - ``libero_driver`` — the real LIBERO task env behind ``ResidualRollout``'s
   interface, the frozen SmolVLA chunk-predictor bundle, and the offline demo
   ``a_base`` precompute.

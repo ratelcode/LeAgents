@@ -10,7 +10,7 @@ which imports the gRPC/pickle transport, so the ~150-line update math
 (learner.py:393-554 + make_optimizers_and_scheduler:761-810 in lerobot 0.5.1)
 is COPIED here — ``sac_update_step`` / ``make_sac_optimizers`` /
 ``check_nan_in_transition`` — and this module must never import
-``lerobot.rl.learner``/``actor``/``learner_service``/``lerobot.transport``.
+``lerobot.rl.learner``/``actor``/``learner_service``/``lerobot.transport.utils``.
 ``assert_cve_safe()`` runs at the start of training and periodically in-loop.
 
 Loop shape (design §2.1):
@@ -120,7 +120,7 @@ def sac_update_step(
     no discrete critic; observation features None — v1 residual has no vision
     encoder, which is exactly when lerobot's get_observation_features returns None).
     """
-    clip = policy.config.grad_clip_norm
+    clip = policy.grad_clip_norm
     actions = batch[ACTION]
     rewards = batch["reward"]
     observations = batch["state"]
