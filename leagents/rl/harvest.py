@@ -33,6 +33,8 @@ class ResidualCorrectedPolicy:
         import torch
 
         a_base = self._base.select_action(batch)
+        if isinstance(a_base, dict) and "action" in a_base:
+            a_base = a_base["action"]
         state = batch.get("observation.state")
         if state is None:
             return a_base

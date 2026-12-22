@@ -30,35 +30,56 @@ class EvalAgent:
         self.bus = bus
         self.runner = runner
 
-    def build_command(self, checkpoint: CheckpointRecord, output_dir: Path) -> list[str]:
+    def build_command(
+        self,
+        checkpoint: CheckpointRecord,
+        output_dir: Path,
+        *,
+        task_suite: str | None = None,
+        n_episodes: int | None = None,
+    ) -> list[str]:
+        suite = task_suite or self.cfg.task_suite
+        episodes = n_episodes or self.cfg.n_episodes
         return [
             "lerobot-eval",
             f"--policy.path={checkpoint.path}",
             f"--env.type={self.cfg.env_type}",
-            f"--env.task={self.cfg.task_suite}",
-            f"--eval.n_episodes={self.cfg.n_episodes}",
+            f"--env.task={suite}",
+            f"--eval.n_episodes={episodes}",
             # lerobot-eval rejects batch_size > n_episodes (default batch is 50)
-            f"--eval.batch_size={min(self.cfg.batch_size, self.cfg.n_episodes)}",
+            f"--eval.batch_size={min(self.cfg.batch_size, episodes)}",
             f"--output_dir={output_dir}",
             *self.cfg.extra_args,
         ]
 
     def run(
-        self, *, run_id: str, cycle: int, checkpoint: CheckpointRecord, workdir: Path
+        self,
+        *,
+        run_id: str,
+        cycle: int,
+        checkpoint: CheckpointRecord,
+        workdir: Path,
+        task_suite: str | None = None,
+        n_episodes: int | None = None,
+        stage: str = "eval",
     ) -> EvalReport:
-        output_dir = workdir / f"cycle_{cycle}" / "eval"
-        cmd = self.build_command(checkpoint, output_dir)
+        suite = task_suite or self.cfg.task_suite
+        episodes = n_episodes or self.cfg.n_episodes
+        output_dir = workdir / f"cycle_{cycle}" / stage
+        cmd = self.build_command(
+            checkpoint, output_dir, task_suite=suite, n_episodes=episodes
+        )
 
-        for verdict in (self.constitution.check_eval(self.cfg.env_type, self.cfg.n_episodes),
+        for verdict in (self.constitution.check_eval(self.cfg.env_type, episodes),
                         self.constitution.check_command(cmd)):
             if not verdict.allowed:
                 self.bus.emit(Event(run_id, "eval", "constitution_denied", cycle,
                                     {"rule": verdict.rule, "reason": verdict.reason}))
                 raise ConstitutionError(verdict)
 
-        self.bus.emit(Event(run_id, "eval", "job_started", cycle, {"cmd": cmd}))
+        self.bus.emit(Event(run_id, "eval", "job_started", cycle, {"cmd": cmd, "stage": stage}))
         # log lives outside output_dir: lerobot CLIs refuse a pre-existing output_dir
-        result = self.runner(cmd, output_dir.parent / "eval.log")
+        result = self.runner(cmd, output_dir.parent / f"{stage}.log")
         self.bus.emit(Event(run_id, "eval", "job_finished", cycle,
                             {"exit_code": result.exit_code, "duration_s": result.duration_s,
                              "log": str(result.log_path)}))
@@ -69,21 +90,21 @@ class EvalAgent:
         report = EvalReport(
             checkpoint=checkpoint.path,
             env_type=self.cfg.env_type,
-            task_suite=self.cfg.task_suite,
-            n_episodes=self.cfg.n_episodes,
+            task_suite=suite,
+            n_episodes=episodes,
             success_rate=success_rate,
             per_task=per_task,
             raw=raw,
         )
         self.bus.emit(Event(run_id, "eval", "report", cycle,
-                            {"success_rate": success_rate, "task_suite": self.cfg.task_suite}))
+                            {"success_rate": success_rate, "task_suite": suite, "stage": stage}))
         return report
 
     @staticmethod
     def _parse_eval_info(path: Path) -> tuple[float, dict[str, float], dict[str, Any]]:
         """Parse lerobot-eval's eval_info.json.
 
-        lerobot 0.5 schema: {"overall": {"pc_success": <0-100>, ...},
+        lerobot schema: {"overall": {"pc_success": <0-100>, ...},
         "per_group": {<group>: {"pc_success": ...}}, "per_task": [...]}.
         Returns (success fraction, per-task success fractions, raw data).
         Prefers the per-task list (task_id keys) so residual-RL targeting and

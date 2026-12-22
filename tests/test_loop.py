@@ -1,5 +1,7 @@
 """End-to-end loop tests with fake runners — no lerobot, no GPU."""
 
+import json
+
 from leagents.agents import DataAgent, EvalAgent, KnowledgeAgent, TrainAgent
 from leagents.events import EventBus
 from leagents.orchestrator import DeterministicProposer, LoopController
@@ -144,6 +146,24 @@ def test_resume_continues_from_saved_cycle(loop_config, constitution, tmp_path):
     assert summary.decisions[0] == "promote"
     store.close()
     store2.close()
+
+
+def test_held_out_eval_is_reported_and_does_not_drive_promote(loop_config, constitution, tmp_path):
+    loop_config.eval.held_out_suite = "libero_object"
+    loop_config.budgets.max_cycles = 1
+    # primary 0.50 promotes the baseline; held-out 0.10 must not roll that back
+    controller, store = _controller(
+        loop_config, constitution, tmp_path, eval_scores=[0.50, 0.10]
+    )
+    summary = controller.run("run-held", tmp_path / "wd")
+    assert summary.decisions == ["promote"]
+    blessed = store.blessed_checkpoint("run-held")
+    assert blessed is not None
+    eval_data = json.loads(blessed["eval_json"])
+    assert eval_data["success_rate"] == 0.50
+    assert eval_data["held_out_suite"] == "libero_object"
+    assert eval_data["held_out_success_rate"] == 0.10
+    store.close()
 
 
 def test_approval_gate_stops_before_blessing(loop_config, constitution, tmp_path):

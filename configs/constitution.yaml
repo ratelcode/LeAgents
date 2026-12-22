@@ -1,6 +1,8 @@
-# Constitution safety gate — M0 scope (DESIGN.md §3.1, §6).
-# M0 is sim-only: real-hardware entrypoints and the async-inference gRPC
-# path (CVE-2026-25874, fixed in lerobot >= 0.6.0) are denied outright.
+# Constitution safety gate (DESIGN.md §3.1, §6).
+# The loop stays sim-only: real-hardware entrypoints and remote/async
+# inference servers are denied outright. CVE-2026-25874 was fixed in
+# lerobot >= 0.6.0; 0.7 removed async-inference, and the remaining gRPC
+# surfaces stay blocked.
 # Every verdict is written to the event log for audit.
 
 allowed_env_types: [libero, metaworld, pusht]
@@ -8,12 +10,14 @@ max_train_steps: 200000
 max_eval_episodes: 500
 
 forbidden_commands:
-  - lerobot-record          # real-hardware collection (M3)
+  - lerobot-record          # real-hardware collection
   - lerobot-teleoperate
-  - lerobot-async-inference # CVE-2026-25874: pickle RCE in gRPC path
+  - lerobot-async-inference # removed in 0.7; still denied if an older CLI is on PATH
+  - lerobot-policy-server   # remote inference server
+  - lerobot-rollout         # hardware / remote rollout CLI
 
 forbidden_args:
-  - --robot                 # real-hardware drivers (M3)
+  - --robot                 # real-hardware drivers
   - --teleop
 
 # Phase 2 residual RL reuses lerobot's transport-free SAC math IN-PROCESS; it
@@ -24,4 +28,6 @@ forbidden_imports:
   - lerobot.rl.actor
   - lerobot.rl.learner
   - lerobot.rl.learner_service
-  - lerobot.transport
+  - lerobot.transport.utils
+  - lerobot.transport.services_pb2
+  - lerobot.transport.services_pb2_grpc

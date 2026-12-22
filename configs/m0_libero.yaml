@@ -1,5 +1,5 @@
 # M0: automated cycles on LIBERO in simulation (DESIGN.md §8).
-# All flags below were verified against lerobot 0.5.1 on a real GPU —
+# Flags below target lerobot 0.7.1. Historical GPU numbers were measured on 0.5.1 —
 # see configs/smoke_libero.yaml for the fast (~5 min) variant.
 run_name: m0-libero-smolvla
 workdir: runs
@@ -57,6 +57,10 @@ eval:
   task_suite: libero_spatial
   n_episodes: 10
   batch_size: 2
+  # M3-sim: score a suite the training data never saw. Reported only;
+  # promote/iterate still uses libero_spatial.
+  held_out_suite: libero_object
+  held_out_n_episodes: 10
   extra_args:
     - --policy.device=cuda
     - '--rename_map={"observation.images.image": "observation.images.camera1", "observation.images.image2": "observation.images.camera2"}'

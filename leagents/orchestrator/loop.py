@@ -198,6 +198,21 @@ class LoopController:
                 report = self.eval_agent.run(
                     run_id=run_id, cycle=cycle, checkpoint=checkpoint, workdir=workdir
                 )
+                held_out = self.cfg.eval.held_out_suite
+                if held_out and held_out != self.cfg.eval.task_suite:
+                    held_report = self.eval_agent.run(
+                        run_id=run_id, cycle=cycle, checkpoint=checkpoint, workdir=workdir,
+                        task_suite=held_out,
+                        n_episodes=self.cfg.eval.held_out_n_episodes or self.cfg.eval.n_episodes,
+                        stage="eval_held_out",
+                    )
+                    report.held_out_suite = held_out
+                    report.held_out_success_rate = held_report.success_rate
+                    report.held_out_per_task = held_report.per_task
+                    self.bus.emit(Event(run_id, "eval", "held_out_report", cycle, {
+                        "task_suite": held_out,
+                        "success_rate": held_report.success_rate,
+                    }))
                 self.store.attach_eval(checkpoint_id, report.model_dump())
 
                 decision = decide(

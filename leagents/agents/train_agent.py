@@ -51,6 +51,9 @@ class TrainAgent:
             # lerobot >= 0.5 refuses to train without policy.repo_id unless hub
             # push is explicitly off; leagents manages checkpoints locally.
             "--policy.push_to_hub=false",
+            # lerobot 0.7 logs to Trackio and, when the Hub is logged in, syncs
+            # to a private Space. Keep training artifacts local.
+            "--trackio.push_to_hub=false",
             f"--dataset.repo_id={dataset.repo_id}",
             *root_args,
             *episodes_args,

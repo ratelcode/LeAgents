@@ -147,22 +147,26 @@ def main(argv: list[str] | None = None) -> int:
         env_cfg=env_cfg, policy_cfg=policy_cfg
     )
 
-    # LIBERO's raw observations nest robot_state (a dict of dicts) and render
-    # images flipped relative to the dataset convention; the env step converts
-    # both. lerobot's rollout() appends observations BEFORE that step and then
-    # torch.stack()s them, which crashes on the dict (scale v4, cycle 0). Fold
-    # the env step into preprocess_observation so appended frames are flat,
-    # dataset-convention tensors, and hand rollout an identity env step so the
-    # policy still sees exactly one application (the flip is not idempotent).
+    # lerobot 0.7 sim envs already emit canonical observations (HWC uint8
+    # images, flat state). Older raw LIBERO obs nested robot_state, which
+    # torch.stack cannot store. Fold the env step into whichever observation
+    # adapter rollout() uses, keep tensors only, and hand rollout an identity
+    # env step so the policy still sees exactly one application.
     import lerobot.scripts.lerobot_eval as lerobot_eval_module
 
     original_preprocess = lerobot_eval_module.preprocess_observation
+    original_canonical = getattr(lerobot_eval_module, "prepare_canonical_observation", None)
+
+    def _tensor_obs(obs):
+        out = env_preprocessor(obs)
+        return {k: v for k, v in out.items() if isinstance(v, torch.Tensor)}
 
     def dataset_convention_preprocess(obs):
-        # tensors only: the env step also adds transition scaffolding
-        # (action=None, next.*, info) that torch.stack cannot handle
-        out = env_preprocessor(original_preprocess(obs))
-        return {k: v for k, v in out.items() if isinstance(v, torch.Tensor)}
+        return _tensor_obs(original_preprocess(obs))
+
+    def dataset_convention_canonical(obs):
+        prepared = original_canonical(obs) if original_canonical else original_preprocess(obs)
+        return _tensor_obs(prepared)
 
     def identity_env_preprocessor(obs):
         # rebuild the scaffolding the real env step would have added, so the
@@ -171,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
                 "next.truncated": False, "info": {}, **obs}
 
     lerobot_eval_module.preprocess_observation = dataset_convention_preprocess
+    if original_canonical is not None:
+        lerobot_eval_module.prepare_canonical_observation = dataset_convention_canonical
 
     # Match the seed dataset's fps and robot_type so the harvest merges with it.
     # (The env reports fps 30 while HuggingFaceVLA/libero is labelled fps 10 for

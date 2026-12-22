@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leagents"
-version = "0.0.6"
+version = "0.0.7"
 description = "LeAgents — agentic orchestration for the LeRobot pipeline: collect -> train -> eval -> improve"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,8 +16,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# LeRobot moves fast (see DESIGN.md §6) — pin an exact version at install time.
-lerobot = ["lerobot[smolvla,libero]>=0.5"]
+# LeRobot moves fast (see DESIGN.md §6). 0.7 needs the training extra
+# (dataset + Trackio) plus the policy/sim extras used by the loop.
+lerobot = ["lerobot[training,smolvla,libero]==0.7.1"]
 dash = ["fastapi>=0.110", "uvicorn>=0.29"]
 # LLM adapters: `openai` covers OpenAI, Gemini (OpenAI-compatible endpoint),
 # and local Ollama/vLLM; `anthropic` covers Claude.

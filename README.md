@@ -6,14 +6,14 @@ Agentic orchestration for the [LeRobot](https://github.com/huggingface/lerobot) 
 
 Architecture, research grounding (verified 2023–2026 papers), and roadmap: **[DESIGN.md](DESIGN.md)**.
 
-## Status — v0.0.6
+## Status — v0.0.7
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** | Sim-only loop on LIBERO: seed dataset → SmolVLA fine-tune → `lerobot-eval` gate → promote/iterate/escalate/rollback | ✅ done — a successful autonomous run climbed **63% → 69% → 72%** on LIBERO spatial (see below); PushT/LIBERO smoke configs included |
 | **M1** | DexFlyWheel-style self-improvement, RoboGene-style task curation, policy escalation, OKF knowledge layer (Karpathy-wiki-style, DESIGN.md §3.6) + provider-agnostic LLM proposer | 🚧 harvest/mix co-training and residual-RL (inner gate) wired into the improve stage; residual stays off unless `improve.residual_rl.enabled` |
 | **M2** | Flow dashboard (Rerun episode replay, WandB curves, OTel agent traces) | 🚧 flow view plus local loss curves, per-task scores, WandB/Trackio links and `.rrd` downloads parsed from run artifacts. Set `LEAGENTS_OTEL_ENDPOINT` to export spans |
-| M3 | Real robot: teleop collection, HIL-SERL adapter (requires lerobot ≥ 0.6.0, see CVE note in DESIGN.md §6) | planned |
+| **M3** | Sim stand-in for the real-robot track: held-out LIBERO suite eval (reported, never used to promote). Real hardware stays denied by the constitution | 🚧 `eval.held_out_suite` on the M0 LIBERO config; lerobot pinned to 0.7.1 |
 
 What works today: the full loop state machine with budgets, the constitution gate, SQLite job store, JSONL event log, subprocess wrappers for `lerobot-train` / `lerobot-eval`, the OKF knowledge layer (`knowledge/` pages with provenance, updated every cycle, linted at run end), the DexFlyWheel data path (success-filtered harvest → seed-compatible mix → co-training on the next cycle), optional residual RL before harvest, resume/approve CLI, and a provider-agnostic LLM adapter (`llm: gemini:*|anthropic:*|openai:*[@base_url]`, or none at all — every flow has a deterministic fallback). All covered by tests that run without a GPU or lerobot installed.
 
@@ -60,7 +60,7 @@ leagents demo
 # dry run — no GPU, no lerobot; synthetic eval scores exercise the decision logic
 leagents run -c configs/m0_libero.yaml --dry-run
 
-# real run (Linux; needs a GPU and the LIBERO extras)
+# real run (Linux; needs Python >= 3.12, a GPU, and the LIBERO extras)
 pip install -e ".[lerobot]"
 leagents run -c configs/m0_libero.yaml
 
