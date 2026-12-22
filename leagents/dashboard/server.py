@@ -12,7 +12,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from leagents.dashboard.curves import collect_run_curves, per_task_rows
+from leagents.dashboard.curves import (
+    collect_recordings,
+    collect_remote_runs,
+    collect_run_curves,
+    per_task_rows,
+)
 from leagents.store import JobStore
 
 _STATIC = Path(__file__).parent / "static" / "index.html"
@@ -108,6 +113,24 @@ def create_app(workdir: Path, knowledge_root: Path, token: str | None = None):
     @app.get("/api/runs/{run_id}/curves")
     def run_curves(run_id: str) -> list[dict[str, Any]]:
         return collect_run_curves(workdir / run_id)
+
+    @app.get("/api/runs/{run_id}/observe")
+    def run_observe(run_id: str) -> dict[str, Any]:
+        run_dir = workdir / run_id
+        return {
+            "remote_runs": collect_remote_runs(run_dir),
+            "recordings": collect_recordings(run_dir),
+        }
+
+    @app.get("/api/recording")
+    def recording(run_id: str, path: str):
+        from fastapi.responses import FileResponse
+
+        base = (workdir / run_id).resolve()
+        candidate = (base / path).resolve()
+        if base not in candidate.parents or candidate.suffix != ".rrd" or not candidate.exists():
+            raise HTTPException(404, "recording not found")
+        return FileResponse(candidate, media_type="application/octet-stream")
 
     @app.get("/api/runs/{run_id}/videos")
     def run_videos(run_id: str) -> list[dict[str, Any]]:

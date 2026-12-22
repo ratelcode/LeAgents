@@ -152,6 +152,7 @@
       <div id="loss-wrap"><div id="loss-tooltip" class="tooltip"></div><div id="loss-chart"><div class="empty">no train metrics yet</div></div></div>
     </div>
     <div class="panel"><h2>Per-task success</h2><div id="per-task"><div class="empty">no per-task scores yet</div></div></div>
+    <div class="panel"><h2>External runs</h2><div id="observe"><div class="empty">no WandB, Trackio, or Rerun recordings</div></div></div>
     <div class="panel"><h2>Eval rollouts</h2><div id="videos"><div class="empty">no rollout videos yet</div></div></div>
     <div class="panel"><h2>Events</h2><div id="events"></div></div>
     <div class="panel"><h2>Knowledge</h2><div id="kn-list"></div><div id="kn-body" class="empty">no pages yet</div></div>
@@ -327,6 +328,17 @@ function renderChart(data) {
   }
 }
 
+function renderObserve(data, runId) {
+  const links = (data.remote_runs || []).map((url) =>
+    `<div><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>`);
+  const files = (data.recordings || []).map((path) => {
+    const href = withToken(`/api/recording?run_id=${encodeURIComponent(runId)}&path=${encodeURIComponent(path)}`);
+    return `<div><a href="${href}">${esc(path.split("/").pop())}</a></div>`;
+  });
+  const rows = links.concat(files);
+  $("observe").innerHTML = rows.length ? rows.join("") : '<div class="empty">no WandB, Trackio, or Rerun recordings</div>';
+}
+
 function renderVideos(groups) {
   // only touch the DOM when the list changes — re-rendering reloads <video>s
   const key = JSON.stringify(groups);
@@ -377,6 +389,7 @@ async function refresh() {
     if (ev) { renderEvents(ev.events); eventsCursor = ev.next; }
     renderVideos((await j(`/api/runs/${encodeURIComponent(selected)}/videos`)) || []);
     renderLoss((await j(`/api/runs/${encodeURIComponent(selected)}/curves`)) || []);
+    renderObserve((await j(`/api/runs/${encodeURIComponent(selected)}/observe`)) || {}, selected);
   }
   renderKnowledge((await j("/api/knowledge")) || []);
   $("clock").textContent = "updated " + new Date().toLocaleTimeString();

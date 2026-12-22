@@ -13,6 +13,7 @@ from typing import Any
 
 _STEP = re.compile(r"\bstep:\s*([0-9]*\.?[0-9]+)\s*([KMB]?)", re.IGNORECASE)
 _LOSS = re.compile(r"\bloss:\s*([0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)", re.IGNORECASE)
+_REMOTE = re.compile(r"https://(?:[\w.-]+\.)?(?:wandb\.ai|trackio\.ai)/\S+")
 _SUFFIX = {"": 1.0, "K": 1_000.0, "M": 1_000_000.0, "B": 1_000_000_000.0}
 
 
@@ -40,6 +41,26 @@ def collect_run_curves(run_dir: Path) -> list[dict[str, Any]]:
         points = parse_train_log(log_path.read_text(errors="replace"))
         series.append({"cycle": cycle, "points": points})
     return series
+
+
+def collect_remote_runs(run_dir: Path) -> list[str]:
+    """WandB and Trackio URLs printed by lerobot-train, if any."""
+    found: list[str] = []
+    if not run_dir.exists():
+        return found
+    for log_path in sorted(run_dir.glob("cycle_*/train.log")):
+        for match in _REMOTE.findall(log_path.read_text(errors="replace")):
+            url = match.rstrip(").,;\"'")
+            if url not in found:
+                found.append(url)
+    return found
+
+
+def collect_recordings(run_dir: Path) -> list[str]:
+    """Rerun ``.rrd`` files under the run, paths relative to the run directory."""
+    if not run_dir.exists():
+        return []
+    return [str(path.relative_to(run_dir)) for path in sorted(run_dir.rglob("*.rrd"))]
 
 
 def per_task_rows(eval_data: dict[str, Any] | None) -> list[dict[str, Any]]:

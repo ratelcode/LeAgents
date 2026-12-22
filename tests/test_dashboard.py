@@ -83,6 +83,20 @@ def test_events_cursor_pagination(client):
     assert second["events"] == [] and second["next"] == 2
 
 
+def test_observe_lists_wandb_and_rrd(client, tmp_path):
+    run_dir = tmp_path / "runs" / "run1"
+    (run_dir / "cycle_0" / "train.log").write_text(
+        "logged https://wandb.ai/org/proj/runs/abc\n"
+    )
+    (run_dir / "cycle_0" / "view.rrd").write_bytes(b"rrd")
+    body = client.get("/api/runs/run1/observe").json()
+    assert body["remote_runs"] == ["https://wandb.ai/org/proj/runs/abc"]
+    assert body["recordings"] == ["cycle_0/view.rrd"]
+    served = client.get("/api/recording", params={"run_id": "run1", "path": "cycle_0/view.rrd"})
+    assert served.status_code == 200
+    assert client.get("/api/recording", params={"run_id": "run1", "path": "../leagents.db"}).status_code == 404
+
+
 def test_train_curves_parsed_from_log(client):
     series = client.get("/api/runs/run1/curves").json()
     assert series == [{"cycle": 0, "points": [
