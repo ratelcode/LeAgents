@@ -8,6 +8,7 @@ from leagents.scripts.select_episodes import (
     files_covering,
     missing_episodes,
     normalize,
+    resolve_focus_tasks,
     select_balanced,
 )
 
@@ -39,6 +40,20 @@ def test_selection_excludes_other_suites_and_balances():
 def test_selection_caps_at_available():
     selected, _ = select_balanced(EPISODES, SUITE, limit=100)
     assert selected == [1, 2, 3, 5, 6]
+
+
+def test_focus_tasks_get_extra_episodes_after_coverage_floor():
+    selected, counts = select_balanced(
+        EPISODES, SUITE, limit=4, focus_tasks=["pick up the red bowl"]
+    )
+    assert selected == [1, 2, 3, 6]
+    assert counts[normalize(SUITE[0])] == 3
+    assert counts[normalize(SUITE[1])] == 1
+
+
+def test_focus_task_ids_map_to_suite_order():
+    focused = resolve_focus_tasks(["0"], SUITE, {normalize(lang) for lang in SUITE})
+    assert focused == {normalize(SUITE[0])}
 
 
 SPANS = [
@@ -95,6 +110,30 @@ def test_data_agent_uses_selected_indices(tmp_path):
                     workdir=tmp_path)
     assert ref.episodes == [1261, 1290]
     assert "libero_spatial" in ref.notes
+
+
+def test_data_agent_passes_focus_tasks_for_failing_recollect(tmp_path):
+    seen = {}
+
+    def runner(cmd, log_path):
+        seen["cmd"] = list(cmd)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(json.dumps({
+            "episodes": [1, 2], "selected": 2, "suite_tasks": 2,
+            "tasks_covered": 2, "per_task": {"pick up the red bowl": 1,
+                                             "push the plate forward": 1},
+        }) + "\n")
+        return RunResult(list(cmd), 0, 1.0, log_path)
+
+    agent = DataAgent(EventBus(tmp_path / "e.jsonl"), runner, task_filter="libero_spatial")
+    ref = agent.run(
+        run_id="r", cycle=1,
+        proposal=Proposal(action="recollect_failing", dataset="org/seed",
+                          num_episodes=2, focus_tasks=["0", "5"]),
+        workdir=tmp_path,
+    )
+    assert any(arg == "--focus-tasks=0,5" for arg in seen["cmd"])
+    assert ref.per_task_counts["pick up the red bowl"] == 1
 
 
 def test_data_agent_fails_loud_on_selection_error(tmp_path):
